@@ -61,6 +61,17 @@ else
   warning('Out of memory tests are disabled: The linker has no \'--wrap\'')
 endif
 
+# The sanitized builds: meson halts at the first UBSan error,
+# except for the ones of the libraries at ubsan.supp
+test_env = environment({
+  'UBSAN_OPTIONS' : ':'.join([
+    'halt_on_error=1',
+    'abort_on_error=1',
+    'print_stacktrace=1',
+    'suppressions=' + join_paths(meson.current_source_dir(), 'ubsan.supp')
+  ])
+})
+
 # Test only if libcheck is found
 if check_dep.found()
   # The executable tester for the units
@@ -77,7 +88,7 @@ if check_dep.found()
 
   # Enable testing. The default timeout (30s) is too
   # short under valgrind (meson test --wrap=valgrind)
-  test('all', e, suite : 'unit', timeout : 300)
+  test('all', e, suite : 'unit', timeout : 300, env : test_env)
 else
   # Make users aware that without libcheck the test
   # does not run
@@ -99,6 +110,7 @@ if python3.found()
        ],
     depends : sider_exec,
       suite : 'simulation',
+        env : test_env,
     timeout : 600
   )
 
@@ -112,6 +124,7 @@ if python3.found()
        ],
     depends : sider_exec,
       suite : 'cli',
+        env : test_env,
     timeout : 600
   )
 else

@@ -1,0 +1,7 @@
+# UndefinedBehaviorSanitizer suppressions for 'meson test' on a
+# sanitized build (-Db_sanitize=address,undefined).
+#
+# htslib md5.c reads unaligned 32-bit words on purpose on x86,
+# where they are safe (its SET/GET macros). The CRAM tests reach
+# it, as htslib checks the MD5 of each slice against the reference
+alignment:md5.c
