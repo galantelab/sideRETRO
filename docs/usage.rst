@@ -120,7 +120,8 @@ alignment at an **exon** of the annotation - the evidence that the next steps
 work on. See the :ref:`methodology <chap_methodology>` for what makes a fragment
 abnormal.
 
-Its arguments are the alignment files, in SAM/BAM/CRAM format. Besides the
+Its arguments are the alignment files, in SAM/BAM/CRAM format - local files or
+URLs (see :ref:`Remote alignment files <remote>`). Besides the
 :ref:`common options <common_options>`:
 
 .. list-table:: Mandatory options
@@ -162,6 +163,19 @@ Its arguments are the alignment files, in SAM/BAM/CRAM format. Besides the
      - The attribute with the exon id. If missing, the exon is named
        ``chr:start_end``
      - ``exon_id``
+
+.. list-table:: CRAM options
+   :header-rows: 1
+   :widths: 25 60 15
+
+   * - Option
+     - Description
+     - Default
+   * - ``-R``, ``--cram-reference``
+     - FASTA file of the reference genome of the CRAM files, with its index
+       (``.fai``). SAM and BAM files do not need it. See
+       :ref:`Dealing with CRAM format <cram>`
+     - none
 
 .. list-table:: Read quality options
    :header-rows: 1
@@ -444,6 +458,11 @@ Its arguments are the SQLite3 databases from ``process-sample``. Besides the
      - Minimum mapping quality (MAPQ) of the reads supporting the reference
        allele
      - 20
+   * - ``-R``, ``--cram-reference``
+     - FASTA file of the reference genome of the CRAM files: The same one of
+       ``process-sample``, as the genotyping reads the alignment files again.
+       See :ref:`Dealing with CRAM format <cram>`
+     - none
 
 The databases can be given directly or at a list::
 
@@ -656,78 +675,123 @@ Errors
 Dealing with CRAM format
 ========================
 
-Working with CRAM files may be a little **tricky**, mainly if you have downloaded
-the data from a public repository. Let's take a look at two possible cases:
+A CRAM file keeps only the differences between the reads and the reference
+genome they were aligned to: Reading it needs **that same reference**. SAM and
+BAM files do not. **sideRETRO** looks for the reference of a CRAM in this order:
 
-* Local alignment
-* External alignment
+1. The option ``-R``, ``--cram-reference``, of ``process-sample`` and
+   ``merge-call``: A FASTA file with its index (``.fai``). It is used only for
+   the CRAM files, so SAM, BAM and CRAM files can be mixed in a run, as long as
+   all the CRAM files have the same reference.
 
-Local alignment
+2. The environment variables :file:`REF_PATH` and :file:`REF_CACHE` of
+   `htslib <https://www.htslib.org/doc/reference_seqs.html>`_: A local cache of
+   the reference sequences, found by their MD5 checksums.
+
+3. The tag ``UR`` of the CRAM header (``@SQ``): The path of the reference when
+   the CRAM was written, if it is a local file that still exists.
+
+If none of them gives the reference, **sideRETRO** stops before running::
+
+  sider: alignment file 'file.cram': A CRAM needs its reference: Pass --cram-reference, or set REF_PATH/REF_CACHE
+
+.. note::
+   Since version 1.22, **htslib** does not download the reference from the
+   `CRAM Reference Registry <https://www.ebi.ac.uk/ena/cram/>`_ of EBI anymore.
+   Without one of the ways above, a downloaded CRAM cannot be read.
+
+A wrong reference does not go unnoticed: **htslib** checks the MD5 checksum of
+each block of reads, and **sideRETRO** stops with::
+
+  FATAL Failed to read an alignment from 'file.cram': The file is corrupt or truncated, or the CRAM reference is not the one of its alignments (--cram-reference, REF_PATH/REF_CACHE)
+
+With the option
 ---------------
 
-In order to generate an alignment file in the CRAM format, first we need to
-index the reference genome:
+Index the reference genome and pass it to both steps - ``merge-call`` reads the
+alignment files again to genotype the retrocopies:
 
 .. code-block:: sh
 
-   # Index for BWA: .fa.amb, .fa.ann, .fa.bwt, .fa.pac, .fa.sa files
-   bwa index hg38.fa
-
-   # Index reference genome for CRAM: .fa.fai file
+   # Index of the reference genome: hg38.fa.fai
    samtools faidx hg38.fa
 
-Then, we can align with :code:`bwa`:
+   sider ps -a annot.gff3.gz -R hg38.fa -o result file.cram
+   sider mc -r hg38.fa -R hg38.fa result/out.db
+
+Here ``-r`` (``merge-call``) and ``-R`` are the same file, but they may differ:
+``-r`` is the genome to annotate the retrocopies, ``-R`` the one the CRAM files
+were aligned to - with all its contigs, as the decoys and the alternative ones.
+
+Without the index :file:`.fai`, **htslib** creates it beside the FASTA - which
+needs write access there, as a warning reminds.
+
+With a cache
+------------
+
+A cache of the reference sequences serves any CRAM aligned to them, with no
+option at all. Build it once with the script :file:`seq_cache_populate.pl` -
+from the **samtools** sources, or from
+`seq_cache_populate.pl
+<https://github.com/deweylab/RSEM/blob/master/samtools-1.3/misc/seq_cache_populate.pl>`_:
 
 .. code-block:: sh
 
-   # Align with BWA and generate a CRAM
-   bwa mem hg38.fa file_R1.fastq file_R2.fastq | \
-      samtools view -T hg38.fa -C -o file.cram -
-
-The alignment :file:`file.cram` can be processed with :code:`sider`, as long as
-we don't change the reference genome and its index (:file:`.fa.fai`) path. If so,
-we need to set the environment variables :file:`REF_PATH` and :file:`REF_CACHE`,
-see :ref:`External alignment <extern_cram>`.
-
-.. _extern_cram:
-
-External alignment
-------------------
-
-When we download public data already aligned in the CRAM format, we may be
-concerned about the reference genome index. Probably,  we won't have the
-required genome index to read the :file:`.cram`, and the :file:`htslib`
-library - used by :code:`sider` and :code:`samtools` - is able to download
-the index from the `CRAM Reference Registry <http://www.ebi.ac.uk/ena/cram>`_.
-
-However, in order to :file:`htslib` be able to accomplish this task, we need
-to compile the library with the required flags and also we need to have the
-required dependencies (as `libcurl <https://curl.haxx.se/libcurl/>`_).
-Therefore to be able to read these files, without depending on these details,
-we need to generate a new local index and set the environment variables -
-:file:`REF_PATH` and :file:`REF_CACHE` - to the correct path:
-
-.. code-block:: sh
-
-   # Create cache dir
+   # Create the cache
    mkdir -p /my/cache
-
-   # Construct the index
    perl seq_cache_populate.pl -root /my/cache hg38.fa
 
-   # Now before running samtools or sider, we need to
-   # set the environment variables REF_PATH and REF_CACHE
-   export REF_PATH=/my/cache/%2s/%2s/%s:http://www.ebi.ac.uk/ena/cram
+   # Before running sider, set the environment variables
+   export REF_PATH=/my/cache/%2s/%2s/%s
    export REF_CACHE=/my/cache/%2s/%2s/%s
 
-   # So ...
    sider ps -a annot.gff3.gz -o result file.cram
 
-The script :file:`seq_cache_populate.pl` can be found in the :file:`samtools`,
-or at `seq_cache_populate.pl
-<https://github.com/deweylab/RSEM/blob/master/samtools-1.3/misc/seq_cache_populate.pl>`_.
-
 For more information, see `Samtools Workflow <https://www.htslib.org/workflow/>`_.
+
+.. _remote:
+
+Remote alignment files
+======================
+
+The alignment files can be URLs: ``s3://``, ``gs://``, ``https://``,
+``http://`` and ``ftp://``, as supported by **htslib** with **libcurl** - as
+the **sideRETRO** built with its own dependencies (``--wrap-mode=forcefallback``).
+For example, the 1000 Genomes CRAM files at Amazon S3:
+
+.. code-block:: sh
+
+   sider ps -a annot.gff3.gz -R GRCh38_full_analysis_set_plus_decoy_hla.fa \
+     s3://1000genomes/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
+
+``process-sample`` reads the whole file. ``merge-call`` reads only the
+regions of the retrocopies through the **index** of each file (``.crai``,
+``.bai`` or ``.csi`` beside it), kept in memory - nothing is saved at the
+working directory. The URLs are kept at the database, so ``merge-call`` must
+be able to reach them as well.
+
+Public buckets need no credentials. For private ones, **htslib** takes the
+AWS credentials from the environment variables ``AWS_ACCESS_KEY_ID``,
+``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``, or from
+:file:`~/.aws/credentials`.
+
+Signed URLs
+  A signed URL (e.g. ``?X-Amz-Signature=...``) is valid for its own file only:
+  Its index needs another signed URL, given after ``##idx##``::
+
+    'https://bucket.s3.amazonaws.com/x.cram?X-Amz-Signature=A##idx##https://bucket.s3.amazonaws.com/x.cram.crai?X-Amz-Signature=B'
+
+  The sample is named by the file, without the signature (*x*). Beware: The
+  signature is kept at the database and at the logs, as given - and it may
+  expire before ``merge-call`` runs.
+
+Certificates
+  **libcurl** checks the certificates of the servers against the bundle
+  :file:`/etc/ssl/certs/ca-certificates.crt`, or the file at the environment
+  variable ``CURL_CA_BUNDLE``. A minimal container image needs the package
+  ``ca-certificates``: Without it, the error is::
+
+    sider: alignment file 's3://...': Input/output error
 
 .. _pract_wf:
 
@@ -755,17 +819,12 @@ correspondent option. Files are:
 2. A FASTA file with the gencode's Human reference genome, version 38
    (here :file:`GRCh38_full_analysis_set_plus_decoy_hla.fa`).
 
-3. A custom perl script, :code:`seq_cache_populate.pl`, to construct a new local index . 
-   The :code:`seq_cache_populate.pl` script can be found in 
-   `seq_cache_populate.pl <https://github.com/deweylab/RSEM/blob/master/samtools-1.3/misc/seq_cache_populate.pl>`_.
-
-4. A custom perl script, :code:`analyser.pl`, to do the final analysis over the VCF file
+3. A custom perl script, :code:`analyser.pl`, to do the final analysis over the VCF file
    and produce the TSV file in a tabular format. The :code:`analyser.pl` script can be
    downloaded :download:`here <data/analyser.pl>`.
 
-Also, we will set the environment variables :file:`REF_PATH` and :file:`REF_CACHE`, as
-a requirement to work with CRAM files - more information at
-:ref:`Dealing with CRAM format<extern_cram>`.
+The CRAM files are read with their reference genome, the same FASTA, passed
+with ``-R`` - more information at :ref:`Dealing with CRAM format<cram>`.
 
 See the complete command sequence below for the whole analysis.
 
@@ -786,16 +845,8 @@ Tip 2: If you are running line by line in your terminal don't paste the "$" char
   # Download the reference genome from 1000 genomes
   wget ftp://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/reference/GRCh38_reference_genome/GRCh38_full_analysis_set_plus_decoy_hla.fa
 
-  # Make the CRAM index
-  # Create cache dir
-  mkdir -p cache
-
-  # create index
-  perl seq_cache_populate.pl -root cache GRCh38_full_analysis_set_plus_decoy_hla.fa
-
-  # Set environment variables
-  export REF_PATH=$PWD/cache/%2s/%2s/%s:http://www.ebi.ac.uk/ena/cram
-  export REF_CACHE=$PWD/cache/%2s/%2s/%s
+  # Index the reference genome: Needed to read the CRAM files
+  samtools faidx GRCh38_full_analysis_set_plus_decoy_hla.fa
 
   # Create a download list (WGS.list) containing all files of interest.
   # Average time: irrelevant
@@ -817,6 +868,7 @@ Tip 2: If you are running line by line in your terminal don't paste the "$" char
   $ sider process-sample \
       -i WGS_genomes.list \
       -a gencode.v32.annotation.gtf.gz \
+      -R GRCh38_full_analysis_set_plus_decoy_hla.fa \
       -p 1000_genomes \
       -c 2000000 \
       -F 0.9 \
@@ -831,6 +883,7 @@ Tip 2: If you are running line by line in your terminal don't paste the "$" char
       -x 1000000 \
       -g 5 \
       -r GRCh38_full_analysis_set_plus_decoy_hla.fa \
+      -R GRCh38_full_analysis_set_plus_decoy_hla.fa \
       -I \
       -t 2
 
