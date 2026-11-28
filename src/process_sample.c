@@ -145,7 +145,7 @@ print_summary (const ProcessSample *ps, const char *db_file, size_t num_exons,
 
 	for (i = 0; i < num_files; i++)
 		{
-			name = path_file (array_get (ps->sam_files, i), 0);
+			name = path_sample_name (array_get (ps->sam_files, i), 0);
 
 			summary_text (s, "%-24.24s %15s %13s %13s (%s)", name,
 					summary_count (stats[i].alignments, b1),
@@ -540,6 +540,7 @@ static int
 process_sample_validate (ProcessSample *ps)
 {
 	int rc = EXIT_SUCCESS;
+	char *data = NULL;
 	int format = 0;
 	int i = 0;
 
@@ -560,19 +561,23 @@ process_sample_validate (ProcessSample *ps)
 		{
 			const char *sam_file = array_get (ps->sam_files, i);
 
+			// Without the index, as 'data##idx##index'
+			xfree (data);
+			data = path_data (sam_file);
+
 			// A URL is checked by htslib only
-			if (!is_url (sam_file) && !exists (sam_file))
+			if (!is_url (data) && !exists (data))
 				{
 					fprintf (stderr, "%s: alignment file '%s': No such file\n", PACKAGE, sam_file);
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
-			format = sam_check_format (sam_file);
+			format = sam_check_format (data);
 
 			if (format < 0)
 				{
 					fprintf (stderr, "%s: alignment file '%s': %s\n",
-							PACKAGE, sam_file, sam_strerror (sam_file, errno));
+							PACKAGE, sam_file, sam_strerror (data, errno));
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
@@ -711,6 +716,7 @@ process_sample_validate (ProcessSample *ps)
 			ps->silent, 1);
 
 Exit:
+	xfree (data);
 	return rc;
 }
 

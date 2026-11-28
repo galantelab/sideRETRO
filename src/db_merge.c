@@ -377,7 +377,7 @@ index_sources (sqlite3 *db, const char *db_file, Hash *path_h,
 			hash_insert (path_h, xstrdup (path), xstrdup (db_file));
 
 			// The VCF names the samples by their file names
-			name = path_file (path, 1);
+			name = path_sample_name (path, 1);
 			prev = hash_lookup (name_h, name);
 
 			if (prev != NULL)

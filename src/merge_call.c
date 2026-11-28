@@ -202,7 +202,7 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 
 	while (db_step (stmt) == SQLITE_ROW)
 		{
-			name = path_file (db_column_text (stmt, 0), 1);
+			name = path_sample_name (db_column_text (stmt, 0), 1);
 			summary_line (s, name, "%s",
 					summary_count (db_column_int64 (stmt, 1), b1));
 			xfree (name);
@@ -588,6 +588,7 @@ check_alignment_files (const char *db_file)
 	sqlite3 *db = NULL;
 	sqlite3_stmt *stmt = NULL;
 	const char *path = NULL;
+	char *data = NULL;
 	int format = 0;
 	int rc = 1;
 
@@ -598,19 +599,23 @@ check_alignment_files (const char *db_file)
 		{
 			path = db_column_text (stmt, 0);
 
-			if (!is_url (path) && !exists (path))
+			// Without the index, as 'data##idx##index'
+			xfree (data);
+			data = path_data (path);
+
+			if (!is_url (data) && !exists (data))
 				{
 					fprintf (stderr, "%s: alignment file '%s' of the database '%s': No such file\n",
 							PACKAGE, path, db_file);
 					rc = 0; break;
 				}
 
-			format = sam_check_format (path);
+			format = sam_check_format (data);
 
 			if (format < 0)
 				{
 					fprintf (stderr, "%s: alignment file '%s' of the database '%s': %s\n",
-							PACKAGE, path, db_file, sam_strerror (path, errno));
+							PACKAGE, path, db_file, sam_strerror (data, errno));
 					rc = 0;
 				}
 			else if (format == 0)
@@ -621,6 +626,7 @@ check_alignment_files (const char *db_file)
 				}
 		}
 
+	xfree (data);
 	db_finalize (stmt);
 	db_close (db);
 

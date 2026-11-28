@@ -257,7 +257,7 @@ vcf_get_header_line (sqlite3 *db)
 			id   = db_column_int  (stmt, 0);
 			path = db_column_text (stmt, 1);
 
-			basename = path_file (path, 1);
+			basename = path_sample_name (path, 1);
 
 			h = vcf_header_new (id, basename);
 			list_append (hl, h);

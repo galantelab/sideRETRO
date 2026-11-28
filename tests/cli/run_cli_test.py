@@ -387,6 +387,12 @@ def cases(t, sim):
           expect=['Stored                   0 alignments',
                   'No abnormal fragment overlaps an exon: No retrocopy can be called'])
 
+    # The index given as 'data##idx##index': The data part
+    # is checked, and names the sample
+    t.run('ps: alignment with ##idx##',
+          ps + ann + ['-o', P('ps_idx'), P('sim.sam') + '##idx##' + P('ponga.bai')],
+          expect=['process-sample summary', '  sim.sam               '])
+
     # ================= quiet without log: --silent
     t.run('ps: silent', ps + ann + ['-o', P('ps5'), '--silent'] + sam,
           absent=['INFO'])
