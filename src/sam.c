@@ -82,6 +82,21 @@ sam_strerror (const char *path, int errnum)
 	if (errnum == EDESTADDRREQ && is_url (path))
 		return "Could not resolve the host";
 
+	// A system htslib may lack the remote access
+	if (errnum == EPROTONOSUPPORT && is_url (path))
+		{
+			if (hts_test_feature (HTS_FEATURE_LIBCURL) == NULL)
+				return "Protocol not supported (htslib was built without libcurl)";
+
+			if (!strncmp (path, "s3", 2)
+					&& hts_test_feature (HTS_FEATURE_S3) == NULL)
+				return "Protocol not supported (htslib was built without S3)";
+
+			if (!strncmp (path, "gs", 2)
+					&& hts_test_feature (HTS_FEATURE_GCS) == NULL)
+				return "Protocol not supported (htslib was built without GCS)";
+		}
+
 	return strerror (errnum);
 }
 

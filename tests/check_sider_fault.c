@@ -103,6 +103,7 @@ int         __real_hts_set_threads  (htsFile *fp, int n);
 int         __real_sam_hdr_write    (samFile *fp, const bam_hdr_t *h);
 int         __real_sam_read1        (samFile *fp, bam_hdr_t *h, bam1_t *b);
 hFILE     * __real_hdopen           (int fd, const char *mode);
+const char * __real_hts_test_feature (unsigned int id);
 htsFile   * __real_hts_hopen        (hFILE *fp, const char *fn, const char *mode);
 
 void *
@@ -240,6 +241,18 @@ __wrap_hts_hopen (hFILE *fp, const char *fn, const char *mode)
 		}
 
 	return __real_hts_hopen (fp, fn, mode);
+}
+
+/*
+ * The feature is missing: As a system htslib
+ * built without libcurl, S3 or GCS
+ */
+const char *
+__wrap_hts_test_feature (unsigned int id)
+{
+	return fault_fire (FAULT_HTS_TEST_FEATURE, 0)
+		? NULL
+		: __real_hts_test_feature (id);
 }
 
 /*
@@ -438,6 +451,31 @@ START_TEST (test_sam_close_fail)
 {
 	// The input stream is closed first
 	fault_sam_to_bam (FAULT_HTS_CLOSE);
+}
+END_TEST
+
+START_TEST (test_sam_strerror_no_feature)
+{
+	const char *s3 = "s3://ponga/ponga.bam";
+	const char *gs = "gs://ponga/ponga.bam";
+
+	// The real features answer the calls not armed
+	if (hts_test_feature (HTS_FEATURE_LIBCURL) == NULL)
+		return;
+
+	// The first test is for libcurl
+	fault_inject (FAULT_HTS_TEST_FEATURE);
+	ck_assert_str_eq (sam_strerror (s3, EPROTONOSUPPORT),
+			"Protocol not supported (htslib was built without libcurl)");
+
+	// Then the one of the scheme
+	fault_inject_after (FAULT_HTS_TEST_FEATURE, 1);
+	ck_assert_str_eq (sam_strerror (s3, EPROTONOSUPPORT),
+			"Protocol not supported (htslib was built without S3)");
+
+	fault_inject_after (FAULT_HTS_TEST_FEATURE, 1);
+	ck_assert_str_eq (sam_strerror (gs, EPROTONOSUPPORT),
+			"Protocol not supported (htslib was built without GCS)");
 }
 END_TEST
 
@@ -731,6 +769,7 @@ make_fault_suite (void)
 
 	tcase_add_test (tc_core, test_sam_hdr_write_fail);
 	tcase_add_test (tc_core, test_sam_close_fail);
+	tcase_add_test (tc_core, test_sam_strerror_no_feature);
 #endif
 
 	tcase_add_exit_test (tc_abort, test_xunlink_fail,        EXIT_FAILURE);

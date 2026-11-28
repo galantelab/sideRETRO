@@ -21,6 +21,40 @@ package_string = ' '.join([meson.project_name(), version_t])
 # Package bugreport
 package_bugreport = 'https://github.com/galantelab/sideRETRO/issues'
 
+# Compiler flags
+common_flags = ['-DHAVE_CONFIG_H', '-D_GNU_SOURCE']
+
+# Set project flags and language
+add_project_arguments(common_flags, language: 'c')
+
+# Let the compiler find required libraries
+cc = meson.get_compiler('c')
+
+# Math library portably
+m_dep = cc.find_library('m', required : false)
+
+# Libdl is required by SQLite3 and by dladdr (sider --version)
+dl_dep  = cc.find_library('dl', required : false)
+
+# Enable threads in a portable way. Let meson do the hard work
+thread_dep = dependency('threads')
+
+# The following dependencies, if not found in the host, will be
+# downloaded and statically linked
+
+# Zlib
+zlib_dep = dependency('zlib', fallback : ['zlib', 'zlib_dep'])
+
+# SQLite3
+sqlite_dep = dependency('sqlite3', version : '>= 3.28.0', fallback : ['sqlite', 'sqlite_dep'])
+
+# HTSLib
+htslib_dep = dependency('htslib', version : '>= 1.25', fallback : ['htslib', 'htslib_dep'])
+
+# Libcheck framework is used for testing, so it is not
+# required for building and installing
+check_dep = dependency('check', version : '>= 0.15.0', required : false)
+
 # Create a configuration structure
 config = configuration_data()
 
@@ -31,13 +65,23 @@ set_defines = [
   ['PACKAGE_BUGREPORT', package_bugreport],
   ['PACKAGE_STRING',    package_string],
   ['PACKAGE_VERSION',   version_t],
-  ['VERSION',           version_t]
+  ['VERSION',           version_t],
+  ['SIDER_CC',          ' '.join([cc.get_id(), cc.version()])],
+  ['SIDER_LD',          cc.get_linker_id()],
+  ['SIDER_BUILDTYPE',   get_option('buildtype')],
+  ['SIDER_HOST',        '-'.join([host_machine.cpu_family(), host_machine.system()])]
 ]
 
 # Set config values
 foreach define: set_defines
   config.set_quoted(define[0], define[1])
 endforeach
+
+# Whether each library comes from its wrap (subprojects/),
+# for 'sider --version'
+config.set10('SIDER_ZLIB_WRAP',   zlib_dep.type_name() == 'internal')
+config.set10('SIDER_SQLITE_WRAP', sqlite_dep.type_name() == 'internal')
+config.set10('SIDER_HTSLIB_WRAP', htslib_dep.type_name() == 'internal')
 
 # Write macros to 'config.h.in' file
 config_in = configure_file(
@@ -60,40 +104,6 @@ config_out = vcs_tag(
 # the build system to generate it before compiling
 # Fix issue #1
 config_dep = declare_dependency(sources : config_out)
-
-# Compiler flags
-common_flags = ['-DHAVE_CONFIG_H', '-D_GNU_SOURCE']
-
-# Set project flags and language
-add_project_arguments(common_flags, language: 'c')
-
-# Let the compiler find required libraries
-cc = meson.get_compiler('c')
-
-# Math library portably
-m_dep = cc.find_library('m', required : false)
-
-# Libdl is required by SQLite3
-dl_dep  = cc.find_library('dl', required : false)
-
-# Enable threads in a portable way. Let meson do the hard work
-thread_dep = dependency('threads')
-
-# The following dependencies, if not found in the host, will be
-# downloaded and statically linked
-
-# Zlib
-zlib_dep = dependency('zlib', fallback : ['zlib', 'zlib_dep'])
-
-# SQLite3
-sqlite_dep = dependency('sqlite3', version : '>= 3.28.0', fallback : ['sqlite', 'sqlite_dep'])
-
-# HTSLib
-htslib_dep = dependency('htslib', version : '>= 1.25', fallback : ['htslib', 'htslib_dep'])
-
-# Libcheck framework is used for testing, so it is not
-# required for building and installing
-check_dep = dependency('check', version : '>= 0.15.0', required : false)
 
 # Sphinx documentation generator
 sphinx_build = find_program('sphinx-build', required : false)

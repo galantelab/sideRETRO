@@ -156,6 +156,16 @@ START_TEST (test_sam_strerror)
 	// Only a URL has a host
 	ck_assert_str_eq (sam_strerror ("ponga.bam", EDESTADDRREQ),
 			strerror (EDESTADDRREQ));
+
+	// An htslib with remote access has no hint to give,
+	// and a local file has no protocol to support
+	if (hts_test_feature (HTS_FEATURE_LIBCURL) != NULL
+			&& hts_test_feature (HTS_FEATURE_S3) != NULL)
+		ck_assert_str_eq (sam_strerror ("s3://ponga/ponga.bam", EPROTONOSUPPORT),
+				strerror (EPROTONOSUPPORT));
+
+	ck_assert_str_eq (sam_strerror ("ponga.bam", EPROTONOSUPPORT),
+			strerror (EPROTONOSUPPORT));
 }
 END_TEST
 

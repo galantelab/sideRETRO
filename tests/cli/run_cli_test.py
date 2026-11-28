@@ -180,7 +180,9 @@ def cases(t, sim):
     # ================= sider
     t.run('sider: usage', [], expect=['Usage: sider [-hV]', 'Commands:'])
     t.run('sider: help', ['--help'], expect=['Commands:'])
-    t.run('sider: version', ['-V'], expect=['sideRETRO'])
+    t.run('sider: version', ['-V'],
+          expect=['sideRETRO', '\nBuilt with ', '\nhtslib ', 'libcurl=',
+                  '\nSQLite ', '\nzlib '])
     t.run('sider: version, long', ['--version'], expect=['sideRETRO'])
     t.run('sider: -v is not an option', ['-v'], rc=FAIL, expect=['--help'])
     t.run('sider: citation', ['--cite'], expect=['@article', 'btaa689'])

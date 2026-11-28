@@ -38,6 +38,7 @@ Suite * make_process_sample_suite (void);
 Suite * make_dbscan_suite         (void);
 Suite * make_cluster_suite        (void);
 Suite * make_wrapper_suite        (void);
+Suite * make_version_suite        (void);
 Suite * make_db_merge_suite       (void);
 Suite * make_set_suite            (void);
 Suite * make_summary_suite        (void);
@@ -79,6 +80,7 @@ enum _Fault
 	FAULT_HDOPEN,
 	FAULT_HTS_HOPEN,
 	FAULT_SAM_READ1,
+	FAULT_HTS_TEST_FEATURE,
 	FAULT_NUM
 };
 

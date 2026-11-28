@@ -35,6 +35,7 @@ test_sources = files(
   'check_sider_tandem.c',
   'check_sider_utils.c',
   'check_sider_vcf.c',
+  'check_sider_version.c',
   'check_sider_wrapper.c'
 )
 
@@ -50,7 +51,7 @@ wrap_c_args = []
 foreach f : ['malloc', 'calloc', 'realloc', 'strdup', 'popen', 'pclose',
   'regcomp', 'pthread_mutex_init', 'gzclose', 'bam_init1', 'bam_dup1',
   'bam_copy1', 'hts_close', 'sam_itr_queryi', 'hts_set_threads',
-  'sam_hdr_write', 'sam_read1', 'hdopen', 'hts_hopen']
+  'sam_hdr_write', 'sam_read1', 'hdopen', 'hts_hopen', 'hts_test_feature']
   wrap_args += '-Wl,--wrap=' + f
 endforeach
 

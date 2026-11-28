@@ -74,6 +74,8 @@ sider_sources = files(
   'utils.h',
   'vcf.c',
   'vcf.h',
+  'version.c',
+  'version.h',
   'wrapper.c',
   'wrapper.h'
 )

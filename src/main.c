@@ -29,11 +29,12 @@
 #include "process_sample.h"
 #include "merge_call.h"
 #include "make_vcf.h"
+#include "version.h"
 
 static void
 print_version (FILE *fp)
 {
-	fprintf (fp, "%s\n", PACKAGE_STRING);
+	version_print (fp);
 }
 
 static void

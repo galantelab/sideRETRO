@@ -28,10 +28,29 @@ run one after the other:
        design
 
 Called without any argument, ``sider`` shows its usage, and so does each
-command. ``sider -V`` shows the installed version::
+command. ``sider -V`` shows the installed version, how it was built and the
+libraries it runs with - worth pasting into a bug report::
 
   $ sider -V
   sideRETRO 1.14.0
+  Built with gcc 16.2.1 (ld.bfd), buildtype release, x86_64-linux
+  htslib 1.25 (static, wrap)
+         libcurl=yes S3=yes GCS=yes libdeflate=yes lzma=yes bzip2=yes plugins=no htscodecs=1.6.7
+  SQLite 3.54.1 (static, wrap)
+  zlib   1.3.2 (shared: /usr/lib/libz.so.1)
+  glibc  2.44 (shared: /usr/lib/libc.so.6)
+
+The first line is the version alone. Each library is **static** - linked into
+``sider``, from its meson wrap (``wrap``) or from the system - or **shared**,
+with the file loaded at run time. A shared library may not be the one ``sider``
+was built with; then its line tells both versions, as::
+
+  htslib 1.22 (shared: /usr/lib/libhts.so.3; built with 1.25, older at run time)
+
+An older library at run time may lack what ``sider`` needs. The line under
+htslib tells its features: Without ``libcurl=yes`` (and ``S3=yes``,
+``GCS=yes``), ``sider`` cannot read the :ref:`remote alignment files
+<remote>`.
 
 The full help is also at the `readthedocs page <https://sideretro.readthedocs.io>`_
 and at ``sider --help`` or ``sider <command> --help``. See :ref:`A Practical
