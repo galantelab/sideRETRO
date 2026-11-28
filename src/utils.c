@@ -210,6 +210,60 @@ path_file (const char *path, int rm_ext)
 	return file;
 }
 
+/*
+ * An alignment file with its index given as
+ * 'data##idx##index' - HTS_IDX_DELIM of htslib
+ */
+#define PATH_IDX_DELIM "##idx##"
+
+/*
+ * The alignment file of 'path', without its index
+ */
+char *
+path_data (const char *path)
+{
+	if (path == NULL)
+		return NULL;
+
+	const char *delim = strstr (path, PATH_IDX_DELIM);
+	char *data = NULL;
+
+	if (delim == NULL)
+		return xstrdup (path);
+
+	data = xcalloc (delim - path + 1, sizeof (char));
+	memcpy (data, path, delim - path);
+
+	return data;
+}
+
+/*
+ * The file name of the alignment file 'path', as the
+ * name of its sample: Without its index ('##idx##'),
+ * and without the query or fragment of a URL - as the
+ * signature of a signed URL. An S3 key may have '#',
+ * as for htslib
+ */
+char *
+path_sample_name (const char *path, int rm_ext)
+{
+	if (path == NULL)
+		return NULL;
+
+	char *data = NULL;
+	char *name = NULL;
+
+	data = path_data (path);
+
+	if (is_url (data))
+		data[strcspn (data, strncmp (data, "s3", 2) ? "?#" : "?")] = '\0';
+
+	name = path_file (data, rm_ext);
+	xfree (data);
+
+	return name;
+}
+
 char *
 xstrdup_concat (char *dest, const char *src)
 {

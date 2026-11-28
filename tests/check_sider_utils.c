@@ -222,6 +222,70 @@ START_TEST (test_path_file)
 }
 END_TEST
 
+START_TEST (test_path_data)
+{
+	char *data = NULL;
+
+	data = path_data ("/ponga/x.cram##idx##/ponga/x.crai");
+	ck_assert_str_eq (data, "/ponga/x.cram");
+	xfree (data);
+
+	data = path_data ("https://ponga.org/x.cram?s=1##idx##https://ponga.org/x.crai?s=2");
+	ck_assert_str_eq (data, "https://ponga.org/x.cram?s=1");
+	xfree (data);
+
+	data = path_data ("s3://ponga/x.bam");
+	ck_assert_str_eq (data, "s3://ponga/x.bam");
+	xfree (data);
+
+	data = path_data ("##idx##x.bai");
+	ck_assert_str_eq (data, "");
+	xfree (data);
+
+	ck_assert_ptr_null (path_data (NULL));
+}
+END_TEST
+
+START_TEST (test_path_sample_name)
+{
+	char *name = NULL;
+
+	// As path_file for a local path or a URL
+	name = path_sample_name ("/ponga/NA12878.final.cram", 1);
+	ck_assert_str_eq (name, "NA12878.final");
+	xfree (name);
+
+	name = path_sample_name ("s3://1000genomes/data/NA12878.final.cram", 0);
+	ck_assert_str_eq (name, "NA12878.final.cram");
+	xfree (name);
+
+	// Without the index, nor the signature of a signed URL
+	name = path_sample_name ("https://ponga.org/d/x.cram?X-Amz-Signature=ab.cd"
+			"##idx##https://ponga.org/d/x.cram.crai?X-Amz-Signature=ef", 1);
+	ck_assert_str_eq (name, "x");
+	xfree (name);
+
+	name = path_sample_name ("https://ponga.org/d/x.bam#frag", 0);
+	ck_assert_str_eq (name, "x.bam");
+	xfree (name);
+
+	// An S3 key may have '#', and a local file '?'
+	name = path_sample_name ("s3://ponga/d/x#1.bam?versionId=2", 1);
+	ck_assert_str_eq (name, "x#1");
+	xfree (name);
+
+	name = path_sample_name ("/ponga/x?.bam", 0);
+	ck_assert_str_eq (name, "x?.bam");
+	xfree (name);
+
+	name = path_sample_name ("/ponga/x.bam##idx##/ponga/y.bai", 0);
+	ck_assert_str_eq (name, "x.bam");
+	xfree (name);
+
+	ck_assert_ptr_null (path_sample_name (NULL, 0));
+}
+END_TEST
+
 START_TEST (test_which)
 {
 	ck_assert_int_eq (which ("wc"), 1);
@@ -446,6 +510,8 @@ make_utils_suite (void)
 	tcase_add_test (tc_core, test_lower);
 	tcase_add_test (tc_core, test_path_dir);
 	tcase_add_test (tc_core, test_path_file);
+	tcase_add_test (tc_core, test_path_data);
+	tcase_add_test (tc_core, test_path_sample_name);
 	tcase_add_test (tc_core, test_which);
 	tcase_add_test (tc_core, test_exists);
 	tcase_add_test (tc_core, test_is_url);

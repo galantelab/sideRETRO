@@ -35,6 +35,8 @@ char * lower       (char *s);
 
 char * path_dir    (const char *path);
 char * path_file   (const char *path, int rm_ext);
+char * path_data   (const char *path);
+char * path_sample_name (const char *path, int rm_ext);
 
 int    which       (const char *cmd);
 int    exists      (const char *file);
