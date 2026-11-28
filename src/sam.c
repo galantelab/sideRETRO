@@ -22,6 +22,8 @@
 #include <htslib/hfile.h>
 #include <htslib/kstring.h>
 #include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 #include <assert.h>
@@ -32,7 +34,8 @@
 
 /*
  * htslib recognizes 'path' as a SAM, BAM or CRAM file:
- * 1 if so, 0 if not and -1 if it cannot open 'path',
+ * SAM_CHECK_CRAM (2) for a CRAM, 1 for a SAM or BAM,
+ * 0 if not an alignment file and -1 if it cannot open 'path',
  * with errno set - EPROTONOSUPPORT for a URL whose
  * scheme htslib does not support. errno may be 0:
  * htslib gives no reason for some remote failures.
@@ -56,7 +59,9 @@ sam_check_format (const char *path)
 		return -1;
 
 	if (hts_detect_format (fp, &fmt) == 0)
-		rc = fmt.format == sam || fmt.format == bam || fmt.format == cram;
+		rc = fmt.format == cram
+			? SAM_CHECK_CRAM
+			: fmt.format == sam || fmt.format == bam;
 
 	hclose_abruptly (fp);
 
@@ -141,6 +146,120 @@ sam_load_index (samFile *fp, const char *path)
 	ks_free (&prev);
 
 	return idx;
+}
+
+/*
+ * htslib can find the reference of the CRAM 'path': Given
+ * by the user (--cram-reference), by REF_PATH or REF_CACHE,
+ * or by the tag 'UR' of every @SQ - a local file. Since
+ * htslib 1.22, it does not download it from EBI anymore
+ */
+int
+sam_cram_reference_found (const char *path, const char *cram_reference)
+{
+	assert (path != NULL);
+
+	kstring_t ur = KS_INITIALIZE;
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	const char *env = NULL;
+	const char *file = NULL;
+	int found = 1;
+	int i = 0;
+
+	if (cram_reference != NULL)
+		return 1;
+
+	if (((env = getenv ("REF_PATH")) != NULL && *env != '\0')
+			|| ((env = getenv ("REF_CACHE")) != NULL && *env != '\0'))
+		return 1;
+
+	fp = sam_open (path, "r");
+	if (fp == NULL)
+		return 0;
+
+	hdr = sam_hdr_read (fp);
+	if (hdr == NULL)
+		found = 0;
+
+	for (i = 0; found && i < sam_hdr_nref (hdr); i++)
+		{
+			if (sam_hdr_find_tag_pos (hdr, "SQ", i, "UR", &ur) < 0)
+				{
+					found = 0;
+					break;
+				}
+
+			// As htslib: 'file:' is dropped, and a remote
+			// file is not taken
+			file = strncmp (ur.s, "file:", 5) ? ur.s : ur.s + 5;
+
+			if (file == ur.s && strstr (ur.s, "://") != NULL)
+				found = 0;
+			else
+				found = access (file, R_OK) == 0;
+		}
+
+	ks_free (&ur);
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	return found;
+}
+
+/*
+ * Decode the CRAM 'fp' with the reference 'cram_reference',
+ * if given. A SAM or BAM needs none: It is left untouched
+ */
+void
+sam_set_cram_reference (samFile *fp, const char *path,
+		const char *cram_reference)
+{
+	assert (fp != NULL && path != NULL);
+
+	if (cram_reference == NULL || hts_get_format (fp)->format != cram)
+		return;
+
+	if (hts_set_opt (fp, CRAM_OPT_REFERENCE, cram_reference) < 0)
+		log_fatal ("Failed to load the CRAM reference '%s' for '%s'",
+				cram_reference, path);
+}
+
+/*
+ * Without its index '.fai', htslib creates it beside
+ * the FASTA: It fails without write access there
+ */
+void
+sam_warn_cram_reference_index (const char *cram_reference)
+{
+	char *fai = NULL;
+
+	if (cram_reference == NULL || is_url (cram_reference))
+		return;
+
+	xasprintf (&fai, "%s.fai", cram_reference);
+
+	if (!exists (fai))
+		log_warn ("--cram-reference '%s' has no index '%s': htslib creates it "
+				"beside the FASTA, which needs write access there", cram_reference, fai);
+
+	xfree (fai);
+}
+
+/*
+ * Why reading an alignment from 'fp' failed: A CRAM
+ * may also have no reference, or another one
+ */
+const char *
+sam_read_error (samFile *fp)
+{
+	assert (fp != NULL);
+
+	return hts_get_format (fp)->format == cram
+		? "The file is corrupt or truncated, or the CRAM reference "
+			"is not the one of its alignments (--cram-reference, "
+			"REF_PATH/REF_CACHE)"
+		: "The file is corrupt or truncated";
 }
 
 int

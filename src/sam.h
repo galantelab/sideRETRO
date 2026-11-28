@@ -21,11 +21,21 @@
 
 #include <htslib/sam.h>
 
+/*
+ * sam_check_format: The file is a CRAM
+ */
+#define SAM_CHECK_CRAM 2
+
 int sam_to_bam_fp (FILE *fp, const char *output_file);
 int sam_to_bam    (const char *input_file, const char *output_file);
 int sam_test_sorted_order (bam_hdr_t *hdr, const char *value);
 int sam_check_format (const char *path);
 const char * sam_strerror (const char *path, int errnum);
 hts_idx_t * sam_load_index (samFile *fp, const char *path);
+int sam_cram_reference_found (const char *path, const char *cram_reference);
+void sam_set_cram_reference (samFile *fp, const char *path,
+		const char *cram_reference);
+const char * sam_read_error (samFile *fp);
+void sam_warn_cram_reference_index (const char *cram_reference);
 
 #endif /* sam.h */

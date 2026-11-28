@@ -44,6 +44,14 @@ Suite * make_summary_suite        (void);
 Suite * make_tandem_suite         (void);
 Suite * make_fault_suite          (void);
 
+/*
+ * CRAM files for the tests (check_sider_sam.c): A FASTA
+ * reference for the contigs of an alignment file, and
+ * the alignment file as a CRAM against it
+ */
+void write_cram_reference (const char *in, const char *ref, int len, unsigned seed);
+void write_cram           (const char *in, const char *cram, const char *ref, int len);
+
 #ifdef HAVE_LD_WRAP
 /*
  * Fault injection (check_sider_fault.c): The next

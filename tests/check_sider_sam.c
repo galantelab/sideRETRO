@@ -34,6 +34,7 @@
 #include "../src/utils.h"
 #include "../src/wrapper.h"
 #include "../src/sam.h"
+#include <htslib/faidx.h>
 
 static const char *sam_str =
 	"@SQ\tSN:PONGA\tLN:520052\n"
@@ -500,6 +501,273 @@ count_files (const char *dir)
 	return n;
 }
 
+/*
+ * A FASTA reference for the contigs of the alignment
+ * file 'in' (its @SQ), with 'len' bases each from
+ * 'seed', and its index '.fai'
+ */
+void
+write_cram_reference (const char *in, const char *ref, int len, unsigned seed)
+{
+	const char bases[] = "ACGT";
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	FILE *out = NULL;
+	int i = 0;
+	int j = 0;
+
+	fp = sam_open (in, "r");
+	ck_assert_ptr_nonnull (fp);
+	hdr = sam_hdr_read (fp);
+	ck_assert_ptr_nonnull (hdr);
+
+	out = xfopen (ref, "w");
+
+	for (i = 0; i < sam_hdr_nref (hdr); i++)
+		{
+			xfprintf (out, ">%s\n", sam_hdr_tid2name (hdr, i));
+
+			for (j = 0; j < len; j++)
+				{
+					seed = seed * 1103515245 + 12345;
+					fputc (bases[(seed >> 16) & 3], out);
+
+					if ((j + 1) % 60 == 0 || j == len - 1)
+						fputc ('\n', out);
+				}
+		}
+
+	xfclose (out);
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	ck_assert_int_eq (fai_build (ref), 0);
+}
+
+/*
+ * The alignment file 'in' as the CRAM 'cram', against
+ * the reference 'ref' (write_cram_reference): Its @SQ
+ * lengths are the ones of the reference
+ */
+void
+write_cram (const char *in, const char *cram, const char *ref, int len)
+{
+	samFile *fp = NULL;
+	samFile *out = NULL;
+	bam_hdr_t *hdr = NULL;
+	bam1_t *align = NULL;
+	char ln[32];
+	int i = 0;
+
+	fp = sam_open (in, "r");
+	out = sam_open (cram, "wc");
+	ck_assert_ptr_nonnull (fp);
+	ck_assert_ptr_nonnull (out);
+
+	ck_assert_int_eq (hts_set_opt (out, CRAM_OPT_REFERENCE, ref), 0);
+
+	hdr = sam_hdr_read (fp);
+	ck_assert_ptr_nonnull (hdr);
+
+	snprintf (ln, sizeof (ln), "%d", len);
+	for (i = 0; i < sam_hdr_nref (hdr); i++)
+		ck_assert_int_eq (sam_hdr_update_line (hdr, "SQ", "SN",
+					sam_hdr_tid2name (hdr, i), "LN", ln, NULL), 0);
+
+	ck_assert_int_eq (sam_hdr_write (out, hdr), 0);
+
+	align = bam_init1 ();
+	while (sam_read1 (fp, hdr, align) >= 0)
+		ck_assert_int_ge (sam_write1 (out, hdr, align), 0);
+
+	bam_destroy1 (align);
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+	ck_assert_int_eq (sam_close (out), 0);
+}
+
+static int
+read_all (samFile *fp, bam_hdr_t *hdr, int *rc)
+{
+	bam1_t *align = bam_init1 ();
+	int n = 0;
+
+	while ((*rc = sam_read1 (fp, hdr, align)) >= 0)
+		n++;
+
+	bam_destroy1 (align);
+	return n;
+}
+
+/*
+ * Reads of the CRAM 'cram' with the reference 'ref' (or
+ * none): The last return of sam_read1 at 'rc'
+ */
+static int
+read_cram (const char *cram, const char *ref, int *rc)
+{
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	int n = 0;
+
+	fp = sam_open (cram, "r");
+	ck_assert_ptr_nonnull (fp);
+
+	sam_set_cram_reference (fp, cram, ref);
+
+	hdr = sam_hdr_read (fp);
+	ck_assert_ptr_nonnull (hdr);
+
+	n = read_all (fp, hdr, rc);
+
+	if (*rc < -1)
+		ck_assert_ptr_nonnull (strstr (sam_read_error (fp), "CRAM reference"));
+
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+	return n;
+}
+
+START_TEST (test_sam_cram_reference)
+{
+	const char *sam_text =
+		"@HD\tVN:1.6\tSO:coordinate\n"
+		"@SQ\tSN:chr1\tLN:1000\n"
+		"@SQ\tSN:chr2\tLN:1000\n"
+		"r1\t0\tchr1\t100\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"r2\t0\tchr1\t200\t60\t10M\t*\t0\t0\tTTGCAAGCTA\t~~~~~~~~~~\n"
+		"r3\t0\tchr2\t300\t60\t10M\t*\t0\t0\tGGCATCAGTC\t~~~~~~~~~~\n";
+
+	char sam_file[] = "/tmp/ponga_cram_sam-XXXXXX";
+	char root[] = "/tmp/ponga_cram-XXXXXX";
+	char *ref = NULL;
+	char *moved = NULL;
+	char *wrong = NULL;
+	char *cram = NULL;
+	char *bam = NULL;
+	char *fai = NULL;
+	char *moved_fai = NULL;
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	FILE *out = NULL;
+	int rc = 0;
+
+	unsetenv ("REF_PATH");
+	unsetenv ("REF_CACHE");
+
+	ck_assert_ptr_nonnull (mkdtemp (root));
+	xasprintf (&ref, "%s/ref.fa", root);
+	xasprintf (&moved, "%s/moved.fa", root);
+	xasprintf (&wrong, "%s/wrong.fa", root);
+	xasprintf (&cram, "%s/x.cram", root);
+	xasprintf (&bam, "%s/x.bam", root);
+	xasprintf (&fai, "%s/ref.fa.fai", root);
+	xasprintf (&moved_fai, "%s/moved.fa.fai", root);
+
+	out = xfdopen (xmkstemp (sam_file), "w");
+	xfprintf (out, "%s", sam_text);
+	xfclose (out);
+
+	// The same contigs and lengths, other bases
+	write_cram_reference (sam_file, ref, 1000, 7);
+	write_cram_reference (sam_file, wrong, 1000, 11);
+	write_cram (sam_file, cram, ref, 1000);
+	ck_assert_int_eq (sam_to_bam (sam_file, bam), 1);
+
+	// A CRAM, and not a SAM or BAM
+	ck_assert_int_eq (sam_check_format (cram), SAM_CHECK_CRAM);
+	ck_assert_int_eq (sam_check_format (bam), 1);
+
+	// Its header points to the reference (UR): A local file
+	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	ck_assert_int_eq (read_cram (cram, NULL, &rc), 3);
+	ck_assert_int_eq (rc, -1);
+
+	// The reference is gone: Only by the option or the
+	// environment
+	ck_assert_int_eq (rename (ref, moved), 0);
+	ck_assert_int_eq (rename (fai, moved_fai), 0);
+
+	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 0);
+	ck_assert_int_eq (sam_cram_reference_found (cram, moved), 1);
+
+	setenv ("REF_PATH", "/ponga/%s", 1);
+	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	unsetenv ("REF_PATH");
+
+	setenv ("REF_CACHE", "/ponga/%2s/%s", 1);
+	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	unsetenv ("REF_CACHE");
+
+	// An empty variable is not set
+	setenv ("REF_PATH", "", 1);
+	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 0);
+	unsetenv ("REF_PATH");
+
+	// Read with the option, without any reference, and
+	// with the wrong one: Its MD5 does not match
+	ck_assert_int_eq (read_cram (cram, moved, &rc), 3);
+	ck_assert_int_eq (rc, -1);
+
+	read_cram (cram, NULL, &rc);
+	ck_assert_int_lt (rc, -1);
+
+	read_cram (cram, wrong, &rc);
+	ck_assert_int_lt (rc, -1);
+
+	// A BAM is left untouched by the option
+	fp = sam_open (bam, "r");
+	sam_set_cram_reference (fp, bam, wrong);
+	hdr = sam_hdr_read (fp);
+	ck_assert_int_eq (read_all (fp, hdr, &rc), 3);
+	ck_assert_int_eq (rc, -1);
+	ck_assert_str_eq (sam_read_error (fp), "The file is corrupt or truncated");
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	xunlink (sam_file);
+	xfree (fai);
+	xasprintf (&fai, "rm -rf %s", root);
+	ck_assert_int_eq (system (fai), 0);
+
+	xfree (ref);
+	xfree (moved);
+	xfree (wrong);
+	xfree (cram);
+	xfree (bam);
+	xfree (fai);
+	xfree (moved_fai);
+}
+END_TEST
+
+START_TEST (test_sam_set_cram_reference_fail)
+{
+	char sam_file[] = "/tmp/ponga_cram_sam-XXXXXX";
+	char cram[] = "/tmp/ponga_cram-XXXXXX";
+	char ref[] = "/tmp/ponga_ref-XXXXXX";
+	samFile *fp = NULL;
+	FILE *out = NULL;
+
+	out = xfdopen (xmkstemp (sam_file), "w");
+	xfprintf (out, "@SQ\tSN:chr1\tLN:100\n");
+	xfclose (out);
+
+	close (xmkstemp (ref));
+	write_cram_reference (sam_file, ref, 100, 7);
+
+	close (xmkstemp (cram));
+	write_cram (sam_file, cram, ref, 100);
+
+	xunlink (sam_file);
+	xunlink (ref);
+
+	// No such reference
+	fp = sam_open (cram, "r");
+	xunlink (cram);
+	sam_set_cram_reference (fp, cram, "/ponga/ponga.fa");
+}
+END_TEST
+
 START_TEST (test_sam_load_index)
 {
 	// Same file names, at different dirs: Each one
@@ -639,6 +907,7 @@ make_sam_suite (void)
 	TCase *tc_core;
 	TCase *tc_write;
 	TCase *tc_abort;
+	TCase *tc_abort_ref;
 
 	s = suite_create ("SAM");
 
@@ -648,6 +917,7 @@ make_sam_suite (void)
 	tcase_add_test (tc_core, test_sam_check_format);
 	tcase_add_test (tc_core, test_sam_strerror);
 	tcase_add_test (tc_core, test_sam_load_index);
+	tcase_add_test (tc_core, test_sam_cram_reference);
 	tcase_add_test (tc_core, test_sam_to_bam);
 	tcase_add_test (tc_core, test_sam_to_bam_fp);
 	tcase_add_test (tc_core, test_sam_test_sorted_order);
@@ -673,6 +943,17 @@ make_sam_suite (void)
 	tcase_add_exit_test (tc_abort, test_sam_to_bam_output_fatal,   EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_sam_to_bam_fp_closed_fatal, EXIT_FAILURE);
 	suite_add_tcase (s, tc_abort);
+
+	/*
+	* A CRAM reference that fails to load: htslib (cram_load_reference,
+	* 1.25) loses the references of the file - a leak that is not ours
+	* (CK_EXCLUDE_TAGS=htslib-leak)
+	*/
+	tc_abort_ref = tcase_create ("Abort reference");
+	tcase_set_tags (tc_abort_ref, "htslib-leak");
+
+	tcase_add_exit_test (tc_abort_ref, test_sam_set_cram_reference_fail, EXIT_FAILURE);
+	suite_add_tcase (s, tc_abort_ref);
 
 	return s;
 }
