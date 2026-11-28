@@ -25,8 +25,6 @@
  * when a test arms it, and calls the real function otherwise
  */
 
-#include "config.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
