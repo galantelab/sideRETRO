@@ -1,12 +1,11 @@
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 RUN set -e; \
     \
-    apt-get update; \
-    apt-get install -y \
-      gcc \
+    apt update; \
+    apt install -y \
+      build-essential \
       git \
-      make \
       meson \
       ninja-build \
       python3 \
@@ -26,9 +25,15 @@ RUN set -e; \
       private_build; \
     meson compile -C private_build
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 LABEL maintainer="tmiller@mochsl.org.br"
+
+RUN set -e; \
+    \
+    apt update; \
+    apt install -y --no-install-recommends ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /sider/private_build/src/sider /usr/local/bin/
 
