@@ -22,6 +22,6 @@
 #include "db.h"
 
 void genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
-		int threads, int phred_quality);
+		int threads, int phred_quality, const char *cram_reference);
 
 #endif /* genotype.h */

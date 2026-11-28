@@ -213,6 +213,12 @@ def cases(t, sim):
           expect=["annotation file '%s': Not a GTF/GFF3 file" % P('ref.fa')])
     t.run('ps: annotation not BED', ps + ['-a', P('notbed.bed')] + sam, rc=FAIL,
           expect=["annotation file '%s': Not a BED file" % P('notbed.bed')])
+    t.run('ps: cram-reference not found', ps + ann + ['-R', 'ponga.fa'] + sam,
+          rc=FAIL, expect=["--cram-reference 'ponga.fa': No such file"])
+    t.run('ps: cram-reference not FASTA', ps + ann + ['-R', P('genes.gtf')] + sam,
+          rc=FAIL, expect=["--cram-reference '%s': Not a FASTA file" % P('genes.gtf')])
+    t.run('ps: help, CRAM options', ps + ['-h'],
+          expect=['CRAM Options:', '-R, --cram-reference'])
     t.run('ps: reciprocal with -F', ps + ann + ['-r', '-F', '0.5'] + sam,
           rc=FAIL, expect=['--reciprocal must be set solely with'])
     t.run('ps: exon-frac', ps + ann + ['-f', '0'] + sam, rc=FAIL,
@@ -253,6 +259,12 @@ def cases(t, sim):
           expect=['Exons indexed            3', 'merge-call -r <genome.fa> '],
           absent=['--gff-feature', '--exon-frac is a fraction of the exon'])
 
+    # A SAM needs no reference: Left untouched by -R
+    t.run('ps: run SAM with --cram-reference',
+          ps + ann + ['-o', P('ps_cr'), '-R', P('ref.fa'), P('sim.sam')],
+          expect=['process-sample summary', "--cram-reference='%s'" % P('ref.fa'),
+                  "has no index '%s.fai'" % P('ref.fa')])
+
     # A sample whose alignment file is gone
     shutil.copy(P('sim.sam'), P('sim_gone.sam'))
     t.run('ps: run sample to remove', ps + ann + ['-o', P('ps5'), '-q',
@@ -284,6 +296,11 @@ def cases(t, sim):
           expect=["--blacklist-region '%s': Not a GTF/GFF3 file" % P('notgtf.gtf')])
     t.run('mc: reference not FASTA', mc + ['-r', P('genes.gtf'), P('ps/sim.db')],
           rc=FAIL, expect=["--reference-file '%s': Not a FASTA file" % P('genes.gtf')])
+    t.run('mc: cram-reference not found', mc + ['-R', 'ponga.fa'] + db, rc=FAIL,
+          expect=["--cram-reference 'ponga.fa': No such file"])
+    t.run('mc: cram-reference not FASTA', mc + ['-R', P('genes.gtf')] + db, rc=FAIL,
+          expect=["--cram-reference '%s': Not a FASTA file" % P('genes.gtf')])
+    t.run('mc: help, cram-reference', mc + ['-h'], expect=['-R, --cram-reference'])
     t.run('mc: cache-size', mc + ['-c', '1'] + db, rc=FAIL,
           expect=['--cache-size must be'])
     t.run('mc: epsilon', mc + ['-e', '-1'] + db, rc=FAIL,
@@ -321,6 +338,9 @@ def cases(t, sim):
           expect=['merge-call summary', '--blacklist-region=', '--max-tsd-del=20000',
                   '--near-gene-distance=3',
                   '--gff-attribute=', '--reference-file=', 'Predicted sequence'])
+    t.run('mc: run with --cram-reference',
+          mc + ['-o', P('mc_cr'), '-R', P('ref.fa')] + db,
+          expect=['merge-call summary', "--cram-reference='%s'" % P('ref.fa')])
     t.run('mc: run with BED blacklist, two databases',
           mc + ['-o', P('mc2'), '-B', P('black.bed')] + db + [P('ps2/out.db')],
           expect=['Databases                2'])

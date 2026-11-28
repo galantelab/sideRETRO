@@ -40,6 +40,7 @@
 #include "bed.h"
 #include "gff.h"
 #include "sam.h"
+#include "fasta.h"
 #include "abnormal.h"
 #include "dedup.h"
 #include "process_sample.h"
@@ -65,6 +66,9 @@ struct _ProcessSample
 	// Mandatory
 	Array       *sam_files;
 	const char  *gff_file;
+
+	// CRAM
+	const char  *cram_reference;
 
 	// Annotation
 	GffFilter   *filter;
@@ -238,6 +242,8 @@ run (ProcessSample *ps)
 				"the read length divided by %g loses all its reads, as the last "
 				"exons with long 3' UTRs. Prefer --alignment-frac", ps->exon_frac);
 
+	sam_warn_cram_reference_index (ps->cram_reference);
+
 	log_debug ("Create output dir '%s'", ps->output_dir);
 	mkdir_p (ps->output_dir);
 
@@ -315,7 +321,8 @@ run (ProcessSample *ps)
 				.phred_quality    = ps->phred_quality,
 				.max_base_freq    = ps->max_base_freq,
 				.hts_threads      = hts_threads,
-				.stat             = &stats[i]
+				.stat             = &stats[i],
+				.cram_reference   = ps->cram_reference
 			};
 
 			log_debug ("Dump source entry '%s'", sam_file);
@@ -388,7 +395,7 @@ print_usage (FILE *fp)
 		"       %*c                [-T STR] [-A KEY=VALUE] [-N STR] [-E STR]\n"
 		"       %*c                [-c INT] [-Q INT] [-M FLOAT] [-D] [-s]\n"
 		"       %*c                [-t INT] [-m INT] [-f FLOAT] [-F FLOAT | -r]\n"
-		"       %*c                [-e] [-i FILE] -a FILE <FILE> ...\n"
+		"       %*c                [-e] [-R FILE] [-i FILE] -a FILE <FILE> ...\n"
 		"\n"
 		"Extract the abnormal alignments that may come from retrocopy insertions\n"
 		"\n"
@@ -423,6 +430,14 @@ print_usage (FILE *fp)
 		"   -o, --output-dir        Output directory. It is created if it does not\n"
 		"                           exist [default:\"%s\"]\n"
 		"   -p, --prefix            Prefix of the output files [default:\"%s\"]\n"
+		"\n"
+		"CRAM Options:\n"
+		"   -R, --cram-reference    FASTA file of the reference genome of the CRAM\n"
+		"                           files, with its index '.fai'. Without it, the\n"
+		"                           reference is looked for by the environment\n"
+		"                           variables REF_PATH and REF_CACHE, or by the\n"
+		"                           tag 'UR' of the CRAM header (a local file).\n"
+		"                           SAM and BAM files do not need it\n"
 		"\n"
 		"Annotation Options:\n"
 		"   A BED6 file (name ending in '.bed' or '.bed.gz') has one exon per\n"
@@ -500,6 +515,7 @@ process_sample_init (ProcessSample *ps)
 		.gene_name_key      = EXON_DEFAULT_GENE_NAME,
 		.exon_id_key        = EXON_DEFAULT_EXON_ID,
 		.input_file         = NULL,
+		.cram_reference     = NULL,
 		.output_dir         = DEFAULT_OUTPUT_DIR,
 		.prefix             = DEFAULT_PREFIX,
 		.logger             = NULL,
@@ -556,6 +572,24 @@ process_sample_validate (ProcessSample *ps)
 			rc = EXIT_FAILURE; goto Exit;
 		}
 
+	// The reference of the CRAM files
+	if (ps->cram_reference != NULL && !is_url (ps->cram_reference))
+		{
+			if (!exists (ps->cram_reference))
+				{
+					fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
+							PACKAGE, ps->cram_reference);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			if (!fasta_check_format (ps->cram_reference))
+				{
+					fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
+							PACKAGE, ps->cram_reference);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+		}
+
 	// Test if all alignment files exist
 	for (i = 0; i < array_len (ps->sam_files); i++)
 		{
@@ -584,6 +618,15 @@ process_sample_validate (ProcessSample *ps)
 			if (format == 0)
 				{
 					fprintf (stderr, "%s: alignment file '%s': Not a SAM/BAM/CRAM file\n",
+							PACKAGE, sam_file);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			if (format == SAM_CHECK_CRAM
+					&& !sam_cram_reference_found (data, ps->cram_reference))
+				{
+					fprintf (stderr, "%s: alignment file '%s': A CRAM needs its reference: "
+							"Pass --cram-reference, or set REF_PATH/REF_CACHE\n",
 							PACKAGE, sam_file);
 					rc = EXIT_FAILURE; goto Exit;
 				}
@@ -772,6 +815,9 @@ process_sample_print (const ProcessSample *ps)
 	if (ps->log_file != NULL)
 		string_concat_printf (msg, "  --log-file='%s' \\\n", ps->log_file);
 
+	if (ps->cram_reference != NULL)
+		string_concat_printf (msg, "  --cram-reference='%s' \\\n", ps->cram_reference);
+
 	if (ps->log_level <= LOG_DEBUG)
 		string_concat_printf (msg, "  --debug \\\n");
 
@@ -845,6 +891,7 @@ parse_process_sample_command_opt (int argc, char **argv)
 		{"either",          no_argument,       0, 'e'},
 		{"reciprocal",      no_argument,       0, 'r'},
 		{"input-file",      required_argument, 0, 'i'},
+		{"cram-reference",  required_argument, 0, 'R'},
 		{"gff-feature",     required_argument, 0, 'T'},
 		{"gff-attribute",   required_argument, 0, 'A'},
 		{"gff-gene-name",   required_argument, 0, 'N'},
@@ -860,7 +907,7 @@ parse_process_sample_command_opt (int argc, char **argv)
 	int option_index = 0;
 	int c, i;
 
-	while ((c = getopt_long (argc, argv, "hqdsDl:a:o:p:t:m:M:c:Q:f:F:eri:T:A:N:E:", opt, &option_index)) >= 0)
+	while ((c = getopt_long (argc, argv, "hqdsDl:a:o:p:t:m:M:c:Q:f:F:eri:R:T:A:N:E:", opt, &option_index)) >= 0)
 		{
 			switch (c)
 				{
@@ -989,6 +1036,11 @@ parse_process_sample_command_opt (int argc, char **argv)
 				case 'i':
 					{
 						ps.input_file = optarg;
+						break;
+					}
+				case 'R':
+					{
+						ps.cram_reference = optarg;
 						break;
 					}
 				case '?':

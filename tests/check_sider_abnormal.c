@@ -283,6 +283,74 @@ START_TEST (test_abnormal_filter_sorted)
 }
 END_TEST
 
+START_TEST (test_abnormal_filter_cram)
+{
+	// The sorted SAM as a CRAM, read with the reference
+	// (--cram-reference): The same abnormal alignments
+	TestAbnormal a;
+	test_abnormal_init (&a, sam_sorted);
+
+	char cram[] = "/tmp/ponga.cram.XXXXXX";
+	char ref[] = "/tmp/ponga_ref.fa.XXXXXX";
+	char moved[] = "/tmp/ponga_moved.fa.XXXXXX";
+	char *ref_fai = NULL;
+	char *moved_fai = NULL;
+
+	sqlite3_stmt *search_stmt = NULL;
+	int i = 0;
+
+	const char *qnames_with_chr[][2] = {
+		{"C2", "chr1"},
+		{"C2", "chr2"},
+		{"D3", "chr2"},
+		{"D3", "chr2"},
+		{"S4", "chr1"},
+		{"S4", "chr1"},
+		{"S4", "chr2"},
+	};
+
+	unsetenv ("REF_PATH");
+	unsetenv ("REF_CACHE");
+
+	close (xmkstemp (cram));
+	close (xmkstemp (ref));
+	close (xmkstemp (moved));
+
+	write_cram_reference (a.sam_path, ref, 40000, 7);
+	write_cram (a.sam_path, cram, ref, 40000);
+
+	// Away from the path at the CRAM header (UR)
+	xasprintf (&ref_fai, "%s.fai", ref);
+	xasprintf (&moved_fai, "%s.fai", moved);
+	ck_assert_int_eq (rename (ref, moved), 0);
+	ck_assert_int_eq (rename (ref_fai, moved_fai), 0);
+
+	a.arg->sam_file = cram;
+	a.arg->cram_reference = moved;
+
+	abnormal_filter (a.arg);
+
+	search_stmt = prepare_alignment_search (a.db);
+
+	for (i = 0; db_step (search_stmt) == SQLITE_ROW; i++)
+		{
+			ck_assert_str_eq (db_column_text (search_stmt, 0), qnames_with_chr[i][0]);
+			ck_assert_str_eq (db_column_text (search_stmt, 1), qnames_with_chr[i][1]);
+		}
+
+	ck_assert_int_eq (i, 7);
+
+	db_finalize (search_stmt);
+	test_abnormal_destroy (&a);
+
+	xunlink (cram);
+	xunlink (moved);
+	xunlink (moved_fai);
+	xfree (ref_fai);
+	xfree (moved_fai);
+}
+END_TEST
+
 START_TEST (test_abnormal_filter_unsorted)
 {
 	// Init AbnormalArg struct and create database
@@ -775,6 +843,7 @@ make_abnormal_suite (void)
 	tc_core = tcase_create ("Core");
 
 	tcase_add_test (tc_core, test_abnormal_filter_sorted);
+	tcase_add_test (tc_core, test_abnormal_filter_cram);
 	tcase_add_test (tc_core, test_abnormal_filter_unsorted);
 	tcase_add_test (tc_core, test_abnormal_filter_seq_qual);
 	tcase_add_test (tc_core, test_abnormal_filter_edge);

@@ -66,6 +66,7 @@ struct _AbnormalArg
 	float          alignment_frac;
 	int            hts_threads;
 	AbnormalStat  *stat;
+	const char    *cram_reference;
 };
 
 typedef struct _AbnormalArg AbnormalArg;

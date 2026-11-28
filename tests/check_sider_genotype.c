@@ -171,7 +171,7 @@ START_TEST (test_genotype)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 0);
+	genotype (stmt, intron_stmt, 2, 0, NULL);
 
 	// chr9 is not at the alignment headers, sorted (indexed)
 	// nor unsorted (linear search): Its retrocopy still gets a
@@ -194,6 +194,143 @@ START_TEST (test_genotype)
 	xunlink (db_file);
 	xunlink (bam_sorted_file);
 	xunlink (bam_unsorted_file);
+}
+END_TEST
+
+/*
+ * The fixtures as CRAM files, against a reference: The
+ * same genotypes as the BAM files with the reference
+ * (--cram-reference)
+ */
+static void
+populate_cram (char *cram_sorted, char *cram_unsorted, char *ref)
+{
+	char bam_sorted[] = "/tmp/ponga_sorted.bam.XXXXXX";
+	char bam_unsorted[] = "/tmp/ponga_unsorted.bam.XXXXXX";
+
+	create_file (bam_sorted);
+	create_file (bam_unsorted);
+	create_file (cram_sorted);
+	create_file (cram_unsorted);
+	create_file (ref);
+
+	populate_sorted_bam (bam_sorted);
+	populate_unsorted_bam (bam_unsorted);
+
+	write_cram_reference (bam_sorted, ref, 1000, 7);
+	write_cram (bam_sorted, cram_sorted, ref, 1000);
+	write_cram (bam_unsorted, cram_unsorted, ref, 1000);
+
+	// The sorted one by its index
+	index_bam (cram_sorted);
+
+	xunlink (bam_sorted);
+	xunlink (bam_unsorted);
+}
+
+static void
+remove_cram (const char *cram_sorted, const char *cram_unsorted,
+		const char *ref)
+{
+	char *path = NULL;
+
+	xunlink (cram_sorted);
+	xunlink (cram_unsorted);
+
+	xasprintf (&path, "%s.crai", cram_sorted);
+	xunlink (path);
+	xfree (path);
+
+	xasprintf (&path, "%s.fai", ref);
+	unlink (path);
+	xfree (path);
+
+	unlink (ref);
+}
+
+START_TEST (test_genotype_cram)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char cram_sorted[] = "/tmp/ponga_sorted.cram.XXXXXX";
+	char cram_unsorted[] = "/tmp/ponga_unsorted.cram.XXXXXX";
+	char ref[] = "/tmp/ponga_ref.fa.XXXXXX";
+	char moved[] = "/tmp/ponga_moved.fa.XXXXXX";
+	char *ref_fai = NULL;
+	char *moved_fai = NULL;
+
+	sqlite3 *db = NULL;
+	sqlite3_stmt *stmt = NULL;
+	sqlite3_stmt *intron_stmt = NULL;
+	sqlite3_stmt *search_stmt = NULL;
+
+	unsetenv ("REF_PATH");
+	unsetenv ("REF_CACHE");
+
+	db = create_db (db_file);
+	populate_cram (cram_sorted, cram_unsorted, ref);
+	populate_db (db, cram_sorted, cram_unsorted);
+
+	// Away from the path at the CRAM header (UR)
+	create_file (moved);
+	ck_assert_int_eq (rename (ref, moved), 0);
+	xasprintf (&ref_fai, "%s.fai", ref);
+	xasprintf (&moved_fai, "%s.fai", moved);
+	ck_assert_int_eq (rename (ref_fai, moved_fai), 0);
+
+	stmt = db_prepare_genotype_stmt (db);
+	intron_stmt = db_prepare_intron_retention_stmt (db);
+
+	genotype (stmt, intron_stmt, 2, 0, moved);
+
+	// As test_genotype
+	search_stmt = db_prepare (db,
+			"SELECT COUNT(*), SUM(retrocopy_id = 5),\n"
+			"	SUM(retrocopy_id = 5 AND reference_depth = 0)\n"
+			"FROM genotype");
+
+	ck_assert_int_eq (db_step (search_stmt), SQLITE_ROW);
+	ck_assert_int_eq (db_column_int (search_stmt, 0), 10);
+	ck_assert_int_eq (db_column_int (search_stmt, 1), 2);
+	ck_assert_int_eq (db_column_int (search_stmt, 2), 2);
+	db_finalize (search_stmt);
+
+	db_finalize (stmt);
+	db_finalize (intron_stmt);
+	db_close (db);
+
+	xunlink (db_file);
+	remove_cram (cram_sorted, cram_unsorted, moved);
+	xfree (ref_fai);
+	xfree (moved_fai);
+}
+END_TEST
+
+START_TEST (test_genotype_cram_no_reference)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char cram_sorted[] = "/tmp/ponga_sorted.cram.XXXXXX";
+	char cram_unsorted[] = "/tmp/ponga_unsorted.cram.XXXXXX";
+	char ref[] = "/tmp/ponga_ref.fa.XXXXXX";
+
+	sqlite3 *db = NULL;
+	char *ref_fai = NULL;
+
+	unsetenv ("REF_PATH");
+	unsetenv ("REF_CACHE");
+
+	db = create_db (db_file);
+	populate_cram (cram_sorted, cram_unsorted, ref);
+	populate_db (db, cram_sorted, cram_unsorted);
+
+	// No reference at all: Reading fails. The files are
+	// left behind by the fatal error
+	xasprintf (&ref_fai, "%s.fai", ref);
+	xunlink (ref_fai);
+	xunlink (ref);
+	xfree (ref_fai);
+
+	genotype (db_prepare_genotype_stmt (db),
+			db_prepare_intron_retention_stmt (db), 1, 0, NULL);
 }
 END_TEST
 
@@ -233,7 +370,7 @@ START_TEST (test_genotype_deep)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 1, 0);
+	genotype (stmt, intron_stmt, 1, 0, NULL);
 
 	sqlite3_stmt *search_stmt = db_prepare (db,
 			"SELECT reference_depth, alternate_depth, ho_ref_likelihood,\n"
@@ -345,7 +482,7 @@ START_TEST (test_genotype_tsd)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 20);
+	genotype (stmt, intron_stmt, 2, 20, NULL);
 
 	// The same reference reads with and without the index
 	const int expected[] = {1, 1, 2, 1};
@@ -386,7 +523,7 @@ run_genotype_on (const char *path)
 	populate_db (db, path, path);
 	stmt = db_prepare_genotype_stmt (db);
 
-	genotype (stmt, db_prepare_intron_retention_stmt (db), 1, 0);
+	genotype (stmt, db_prepare_intron_retention_stmt (db), 1, 0, NULL);
 }
 
 START_TEST (test_genotype_intron)
@@ -488,7 +625,7 @@ START_TEST (test_genotype_intron)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 20);
+	genotype (stmt, intron_stmt, 2, 20, NULL);
 
 	// The same counts with and without the index:
 	// A1, A2, A4 and A11 at the first intron, A8 at the second
@@ -524,7 +661,7 @@ START_TEST (test_genotype_intron)
 	db_finalize (search_stmt);
 
 	// Another run cleans the former counts
-	genotype (stmt, intron_stmt, 1, 20);
+	genotype (stmt, intron_stmt, 1, 20, NULL);
 
 	search_stmt = db_prepare (db, "SELECT COUNT(*) FROM intron_retention");
 	ck_assert_int_eq (db_step (search_stmt), SQLITE_ROW);
@@ -658,6 +795,7 @@ make_genotype_suite (void)
 	tc_core = tcase_create ("Core");
 
 	tcase_add_test (tc_core, test_genotype);
+	tcase_add_test (tc_core, test_genotype_cram);
 	tcase_add_test (tc_core, test_genotype_deep);
 	tcase_add_test (tc_core, test_genotype_intron);
 	tcase_add_test (tc_core, test_genotype_tsd);
@@ -667,6 +805,7 @@ make_genotype_suite (void)
 	tc_abort = tcase_create ("Abort");
 
 	tcase_add_exit_test (tc_abort, test_genotype_open_fail,         EXIT_FAILURE);
+	tcase_add_exit_test (tc_abort, test_genotype_cram_no_reference, EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_genotype_header_fail,       EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_genotype_linear_read_fail,  EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_genotype_indexed_read_fail, EXIT_FAILURE);

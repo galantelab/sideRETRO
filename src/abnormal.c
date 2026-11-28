@@ -49,6 +49,7 @@ struct _AbnormalFilter
 	float          alignment_frac;
 	int            hts_threads;
 	AbnormalStat  *stat;
+	const char    *cram_reference;
 	samFile       *in;
 	bam_hdr_t     *hdr;
 	bam1_t        *align;
@@ -72,6 +73,10 @@ abnormal_filter_open (AbnormalFilter *argf)
 	if (argf->in == NULL)
 		log_errno_fatal ("Failed to open '%s' for reading",
 				argf->sam_file);
+
+	// The reference to decode a CRAM
+	sam_set_cram_reference (argf->in, argf->sam_file,
+			argf->cram_reference);
 
 	// Use the spare threads to decompress BAM/CRAM
 	if (argf->hts_threads > 0
@@ -531,8 +536,8 @@ parse_sorted_sam (AbnormalFilter *argf)
 	// Catch if it ocurred an error
 	// in reading from input
 	if (rc < -1)
-		log_fatal ("Failed to read an alignment from '%s': The file is "
-				"corrupt or truncated", argf->sam_file);
+		log_fatal ("Failed to read an alignment from '%s': %s",
+				argf->sam_file, sam_read_error (argf->in));
 
 	// The stack is filled after the parsing,
 	// so it is late in relation to the file loop.
@@ -682,8 +687,8 @@ parse_unsorted_sam (AbnormalFilter *argf)
 	// Catch if it ocurred an error
 	// in reading from input
 	if (rc < -1)
-		log_fatal ("Failed to read an alignment from '%s': The file is "
-				"corrupt or truncated", argf->sam_file);
+		log_fatal ("Failed to read an alignment from '%s': %s",
+				argf->sam_file, sam_read_error (argf->in));
 
 	// Read file again to filter and dump
 	sam_rewind (argf);
@@ -756,8 +761,8 @@ parse_unsorted_sam (AbnormalFilter *argf)
 	// Catch if it ocurred an error
 	// in reading from input
 	if (rc < -1)
-		log_fatal ("Failed to read an alignment from '%s': The file is "
-				"corrupt or truncated", argf->sam_file);
+		log_fatal ("Failed to read an alignment from '%s': %s",
+				argf->sam_file, sam_read_error (argf->in));
 
 	// Clean
 	hash_free (abnormal_frags);

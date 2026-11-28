@@ -102,6 +102,7 @@ struct _ZygosityData
 	int           phred_quality;
 
 	const char   *path;
+	const char   *cram_reference;
 };
 
 typedef struct _ZygosityData ZygosityData;
@@ -805,7 +806,8 @@ zygosity_linear_search (samFile *fp, bam_hdr_t *hdr, bam1_t *align,
 		}
 
 	if (rc < -1)
-		log_fatal ("Failed to read sam alignment");
+		log_fatal ("Failed to read an alignment from '%s': %s",
+				zd->path, sam_read_error (fp));
 
 	cur = list_head (zd->genotype);
 	for (; cur != NULL; cur = list_next (cur))
@@ -877,7 +879,8 @@ zygosity_indexed_search (samFile *fp, bam_hdr_t *hdr, bam1_t *align,
 				}
 
 			if (rc < -1)
-				log_fatal ("Failed to read sam alignment");
+				log_fatal ("Failed to read an alignment from '%s': %s",
+						zd->path, sam_read_error (fp));
 
 			dump_genotype (zd->stmt, g);
 			dump_introns (zd->intron_stmt, g);
@@ -903,6 +906,9 @@ zygosity (ZygosityData *zd)
 	fp = sam_open (zd->path, "rb");
 	if (fp == NULL)
 		log_errno_fatal ("Failed to open '%s' for reading", zd->path);
+
+	// The reference to decode a CRAM
+	sam_set_cram_reference (fp, zd->path, zd->cram_reference);
 
 	// If all OK until now, read header
 	hdr = sam_hdr_read (fp);
@@ -962,7 +968,7 @@ zygosity (ZygosityData *zd)
 
 void
 genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
-		int threads, int phred_quality)
+		int threads, int phred_quality, const char *cram_reference)
 {
 	log_trace ("Inside %s", __func__);
 	assert (genotype_stmt != NULL
@@ -1020,6 +1026,7 @@ genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
 			zd->intron_stmt = intron_stmt;
 			zd->intron_tree = intron_tree;
 			zd->phred_quality = phred_quality;
+			zd->cram_reference = cram_reference;
 
 			// Let's rock!
 			thpool_add_work (thpool, (void *) zygosity, (void *) zd);

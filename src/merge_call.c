@@ -110,6 +110,7 @@ struct _MergeCall
 	// Genotyping
 	int          threads;
 	int          phred_quality;
+	const char  *cram_reference;
 };
 
 typedef struct _MergeCall MergeCall;
@@ -387,8 +388,9 @@ run (MergeCall *mc)
 
 			// Genotyping
 			log_info ("Run the genotyping step");
+			sam_warn_cram_reference_index (mc->cram_reference);
 			genotype (genotype_stmt, intron_stmt, mc->threads,
-					mc->phred_quality);
+					mc->phred_quality, mc->cram_reference);
 
 			// Commit
 			db_end_transaction (db);
@@ -425,7 +427,7 @@ print_usage (FILE *fp)
 		"       %*c            [-c INT] [-e INT] [-m INT] [-b STR] [-B FILE]\n"
 		"       %*c            [-P INT] [-T STR] [-A KEY=VALUE] [-N STR]\n"
 		"       %*c            [-x INT] [-g INT] [-n INT] [-t INT]\n"
-		"       %*c            [-Q INT] [-i FILE] -r FILE <FILE> ...\n"
+		"       %*c            [-Q INT] [-R FILE] [-i FILE] -r FILE <FILE> ...\n"
 		"\n"
 		"Discover and annotate retrocopy insertions\n"
 		"\n"
@@ -511,6 +513,13 @@ print_usage (FILE *fp)
 		"   -t, --threads              Number of threads [default:\"%d\"]\n"
 		"   -Q, --phred-quality        Minimum mapping quality (MAPQ) of the reads\n"
 		"                              supporting the reference allele [default:\"%d\"]\n"
+		"   -R, --cram-reference       FASTA file of the reference genome of the CRAM\n"
+		"                              files, with its index '.fai': The same one of\n"
+		"                              'process-sample'. Without it, the reference is\n"
+		"                              looked for by the environment variables\n"
+		"                              REF_PATH and REF_CACHE, or by the tag 'UR' of\n"
+		"                              the CRAM header (a local file). SAM and BAM\n"
+		"                              files do not need it\n"
 		"\n",
 		PACKAGE_STRING, PACKAGE, pkg_len, ' ', pkg_len, ' ', pkg_len, ' ', pkg_len, ' ',
 		DEFAULT_OUTPUT_DIR, DEFAULT_PREFIX, DEFAULT_CACHE_SIZE, DEFAULT_EPS, DEFAULT_MIN_PTS,
@@ -555,6 +564,7 @@ merge_call_init (MergeCall *mc)
 		.near_gene_rank   = DEFAULT_NEAR_GENE_RANK,
 		.max_tsd_del      = RETROCOPY_DEFAULT_MAX_TSD_DEL,
 		.fasta_file       = NULL,
+		.cram_reference   = NULL,
 		.threads          = DEFAULT_THREADS,
 		.phred_quality    = DEFAULT_PHRED_QUALITY
 	};
@@ -583,7 +593,7 @@ merge_call_destroy (MergeCall *mc)
  * as passed to process-sample
  */
 static int
-check_alignment_files (const char *db_file)
+check_alignment_files (const char *db_file, const char *cram_reference)
 {
 	sqlite3 *db = NULL;
 	sqlite3_stmt *stmt = NULL;
@@ -624,6 +634,14 @@ check_alignment_files (const char *db_file)
 							PACKAGE, path, db_file);
 					rc = 0;
 				}
+			else if (format == SAM_CHECK_CRAM
+					&& !sam_cram_reference_found (data, cram_reference))
+				{
+					fprintf (stderr, "%s: alignment file '%s' of the database '%s': A CRAM needs "
+							"its reference: Pass --cram-reference, or set REF_PATH/REF_CACHE\n",
+							PACKAGE, path, db_file);
+					rc = 0;
+				}
 		}
 
 	xfree (data);
@@ -649,6 +667,25 @@ merge_call_validate (MergeCall *mc)
 			rc = EXIT_FAILURE; goto Exit;
 		}
 
+	// The reference of the CRAM files: Before the
+	// alignment files of the databases
+	if (mc->cram_reference != NULL && !is_url (mc->cram_reference))
+		{
+			if (!exists (mc->cram_reference))
+				{
+					fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
+							PACKAGE, mc->cram_reference);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			if (!fasta_check_format (mc->cram_reference))
+				{
+					fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
+							PACKAGE, mc->cram_reference);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+		}
+
 	// Test if all alignment files exist
 	for (i = 0; i < array_len (mc->db_files); i++)
 		{
@@ -666,7 +703,7 @@ merge_call_validate (MergeCall *mc)
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
-			if (!check_alignment_files (db_file))
+			if (!check_alignment_files (db_file, mc->cram_reference))
 				{
 					rc = EXIT_FAILURE; goto Exit;
 				}
@@ -926,6 +963,10 @@ merge_call_print (const MergeCall *mc)
 		"  --reference-file=%s \\\n",
 		mc->fasta_file);
 
+	if (mc->cram_reference != NULL)
+		string_concat_printf (msg, "  --cram-reference='%s' \\\n",
+				mc->cram_reference);
+
 	string_concat_printf (msg,
 		"  --parental-distance=%d \\\n"
 		"  --genotype-support=%d \\\n"
@@ -978,6 +1019,7 @@ parse_merge_call_command_opt (int argc, char **argv)
 		{"near-gene-distance", required_argument, 0, 'n'},
 		{"max-tsd-del",        required_argument, 0, 'D'},
 		{"reference-file",     required_argument, 0, 'r'},
+		{"cram-reference",     required_argument, 0, 'R'},
 		{"phred-quality",      required_argument, 0, 'Q'},
 		{"threads",            required_argument, 0, 't'},
 		{0,                    0,                 0,  0 }
@@ -991,7 +1033,7 @@ parse_merge_call_command_opt (int argc, char **argv)
 	int option_index = 0;
 	int c, i;
 
-	while ((c = getopt_long (argc, argv, "hqdIl:o:p:c:e:m:b:B:P:T:A:N:x:g:n:D:r:Q:t:i:", opt, &option_index)) >= 0)
+	while ((c = getopt_long (argc, argv, "hqdIl:o:p:c:e:m:b:B:P:T:A:N:x:g:n:D:r:R:Q:t:i:", opt, &option_index)) >= 0)
 		{
 			switch (c)
 				{
@@ -1124,6 +1166,11 @@ parse_merge_call_command_opt (int argc, char **argv)
 				case 'i':
 					{
 						mc.input_file = optarg;
+						break;
+					}
+				case 'R':
+					{
+						mc.cram_reference = optarg;
 						break;
 					}
 				case '?':
