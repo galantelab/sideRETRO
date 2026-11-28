@@ -947,12 +947,15 @@ zygosity (ZygosityData *zd)
 			zygosity_indexed_search (fp, hdr, align, idx, zd, chr_tid);
 		}
 
+	// Before closing: The index of a CRAM points to
+	// its file, which sam_close frees
+	hts_idx_destroy (idx);
+
 	if (sam_close (fp) < 0)
 		log_errno_fatal ("Failed to close '%s'", zd->path);
 
 	hash_free (chr_tid);
 	xfree (zd->tid_chr);
-	hts_idx_destroy (idx);
 	bam_hdr_destroy (hdr);
 	bam_destroy1 (align);
 }
