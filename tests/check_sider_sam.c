@@ -27,6 +27,9 @@
 #include <sys/resource.h>
 #include <signal.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "../src/utils.h"
 #include "../src/wrapper.h"
@@ -322,6 +325,313 @@ START_TEST (test_sam_check_format)
 }
 END_TEST
 
+/*
+ * A HTTP server at localhost with ranges - as htslib
+ * reads a remote file - serving the files at 'dir'.
+ * Its port at 'port'. Python's http.server has no ranges
+ */
+static const char http_server_py[] =
+		"import http.server, os, re\n"
+		"class H(http.server.SimpleHTTPRequestHandler):\n"
+		"    def log_message(self, *args):\n"
+		"        pass\n"
+		"    def send_head(self):\n"
+		"        path = self.translate_path(self.path)\n"
+		"        if not os.path.isfile(path):\n"
+		"            self.send_error(404)\n"
+		"            return None\n"
+		"        f = open(path, 'rb')\n"
+		"        size = os.fstat(f.fileno()).st_size\n"
+		"        m = re.match(r'bytes=(\\d+)-(\\d*)$', self.headers.get('Range', ''))\n"
+		"        start, end = 0, size - 1\n"
+		"        if m:\n"
+		"            start = int(m.group(1))\n"
+		"            if m.group(2):\n"
+		"                end = min(int(m.group(2)), size - 1)\n"
+		"            if start >= size:\n"
+		"                f.close()\n"
+		"                self.send_response(416)\n"
+		"                self.send_header('Content-Range', 'bytes */%d' % size)\n"
+		"                self.end_headers()\n"
+		"                return None\n"
+		"            self.send_response(206)\n"
+		"            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))\n"
+		"        else:\n"
+		"            self.send_response(200)\n"
+		"        self.send_header('Content-Length', str(end - start + 1))\n"
+		"        self.send_header('Accept-Ranges', 'bytes')\n"
+		"        self.end_headers()\n"
+		"        f.seek(start)\n"
+		"        self.remaining = end - start + 1\n"
+		"        return f\n"
+		"    def copyfile(self, src, dst):\n"
+		"        dst.write(src.read(self.remaining))\n"
+		"server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)\n"
+		"print(server.server_address[1], flush=True)\n"
+		"server.serve_forever()\n";
+
+static pid_t
+start_http_server (const char *dir, int *port)
+{
+	int fd[2];
+	pid_t pid;
+	FILE *fp = NULL;
+
+	ck_assert_int_eq (pipe (fd), 0);
+
+	pid = fork ();
+	ck_assert_int_ge (pid, 0);
+
+	if (pid == 0)
+		{
+			dup2 (fd[1], STDOUT_FILENO);
+			close (fd[0]);
+			close (fd[1]);
+
+			if (chdir (dir) == 0)
+				execlp ("python3", "python3", "-c", http_server_py, (char *) NULL);
+
+			_exit (127);
+		}
+
+	close (fd[1]);
+	fp = xfdopen (fd[0], "r");
+	ck_assert_int_eq (fscanf (fp, "%d", port), 1);
+	xfclose (fp);
+
+	return pid;
+}
+
+static void
+write_alignments (const char *sam_text, const char *path, const char *mode)
+{
+	char sam_file[] = "/tmp/ponga_idx_sam-XXXXXX";
+	samFile *in = NULL;
+	samFile *out = NULL;
+	bam_hdr_t *hdr = NULL;
+	bam1_t *align = NULL;
+	FILE *fp = NULL;
+
+	fp = xfdopen (xmkstemp (sam_file), "w");
+	xfprintf (fp, "%s", sam_text);
+	xfclose (fp);
+
+	in = sam_open (sam_file, "r");
+	out = sam_open (path, mode);
+	ck_assert_ptr_nonnull (in);
+	ck_assert_ptr_nonnull (out);
+
+	// A CRAM without reference: It keeps the bases
+	if (!strcmp (mode, "wc"))
+		ck_assert_int_eq (hts_set_opt (out, CRAM_OPT_NO_REF, 1), 0);
+
+	hdr = sam_hdr_read (in);
+	ck_assert_int_eq (sam_hdr_write (out, hdr), 0);
+
+	align = bam_init1 ();
+	while (sam_read1 (in, hdr, align) >= 0)
+		ck_assert_int_ge (sam_write1 (out, hdr, align), 0);
+
+	bam_destroy1 (align);
+	bam_hdr_destroy (hdr);
+	sam_close (in);
+	sam_close (out);
+	xunlink (sam_file);
+}
+
+/*
+ * Reads at tid:beg-end of 'url' through its index
+ * from sam_load_index - or -1 without index
+ */
+static int
+count_by_index (const char *url, int tid, int beg, int end)
+{
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	hts_idx_t *idx = NULL;
+	hts_itr_t *itr = NULL;
+	bam1_t *align = NULL;
+	int n = 0;
+
+	fp = sam_open (url, "r");
+	ck_assert_ptr_nonnull (fp);
+	hdr = sam_hdr_read (fp);
+	ck_assert_ptr_nonnull (hdr);
+
+	idx = sam_load_index (fp, url);
+
+	if (idx == NULL)
+		{
+			n = -1;
+			goto Exit;
+		}
+
+	itr = sam_itr_queryi (idx, tid, beg - 1, end);
+	ck_assert_ptr_nonnull (itr);
+
+	align = bam_init1 ();
+	while (sam_itr_next (fp, itr, align) >= 0)
+		n++;
+
+	bam_destroy1 (align);
+	sam_itr_destroy (itr);
+	hts_idx_destroy (idx);
+
+Exit:
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+	return n;
+}
+
+static int
+count_files (const char *dir)
+{
+	DIR *d = opendir (dir);
+	struct dirent *e = NULL;
+	int n = 0;
+
+	ck_assert_ptr_nonnull (d);
+
+	while ((e = readdir (d)) != NULL)
+		if (strcmp (e->d_name, ".") && strcmp (e->d_name, ".."))
+			n++;
+
+	closedir (d);
+	return n;
+}
+
+START_TEST (test_sam_load_index)
+{
+	// Same file names, at different dirs: Each one
+	// with its own index, none at the working dir
+	// The index of 'a' has no chr1: For 'b', no read
+	const char *sam_a =
+		"@HD\tVN:1.6\tSO:coordinate\n"
+		"@SQ\tSN:chr1\tLN:1000\n"
+		"@SQ\tSN:chr2\tLN:1000\n"
+		"a1\t0\tchr2\t100\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"a2\t0\tchr2\t110\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n";
+	const char *sam_b =
+		"@HD\tVN:1.6\tSO:coordinate\n"
+		"@SQ\tSN:chr1\tLN:1000\n"
+		"@SQ\tSN:chr2\tLN:1000\n"
+		"b1\t0\tchr1\t500\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"b2\t0\tchr1\t510\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"b3\t0\tchr1\t520\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n";
+
+	const struct
+	{
+		const char *dir;
+		const char *sam;
+		const char *mode;
+		const char *file;
+	} f[] = {
+		{"a",  sam_a, "wb", "final.bam"},
+		{"b",  sam_b, "wb", "final.bam"},
+		{"ca", sam_a, "wc", "final.cram"},
+		{"cb", sam_b, "wc", "final.cram"},
+		{"c",  sam_b, "wb", "final.bam"},
+		{"d",  sam_b, "wb", "final.bam"},
+		{"e",  sam_b, "wb", "final.bam"}
+	};
+
+	const char *dirs[] = {"a", "b", "ca", "cb", "c", "d", "e", "w"};
+	char root[] = "/tmp/ponga_idx-XXXXXX";
+	char *path = NULL;
+	char *url = NULL;
+	char *cwd = NULL;
+	pid_t pid;
+	int port = 0;
+	int i = 0;
+
+	if (!which ("python3"))
+		return;
+
+	ck_assert_ptr_nonnull (mkdtemp (root));
+
+	for (i = 0; i < (int) (sizeof (dirs) / sizeof (dirs[0])); i++)
+		{
+			xasprintf (&path, "%s/%s", root, dirs[i]);
+			ck_assert_int_eq (mkdir (path, 0700), 0);
+			xfree (path);
+		}
+
+	// BAM with 'final.bam.bai' (a, b), CRAM (ca, cb),
+	// 'final.bai' (c), an index of another name (d)
+	// and none (e)
+	for (i = 0; i < (int) (sizeof (f) / sizeof (f[0])); i++)
+		{
+			xasprintf (&path, "%s/%s/%s", root, f[i].dir, f[i].file);
+			write_alignments (f[i].sam, path, f[i].mode);
+
+			if (strcmp (f[i].dir, "e"))
+				ck_assert_int_eq (sam_index_build (path, 0), 0);
+
+			xfree (path);
+		}
+
+	xasprintf (&path, "%s/c/final.bam.bai", root);
+	xasprintf (&url, "%s/c/final.bai", root);
+	ck_assert_int_eq (rename (path, url), 0);
+	xfree (path); path = NULL;
+	xfree (url); url = NULL;
+
+	xasprintf (&path, "%s/d/final.bam.bai", root);
+	xasprintf (&url, "%s/d/ponga.index", root);
+	ck_assert_int_eq (rename (path, url), 0);
+	xfree (path); path = NULL;
+	xfree (url); url = NULL;
+
+	pid = start_http_server (root, &port);
+
+	// The working dir: htslib would save the indexes here
+	cwd = getcwd (NULL, 0);
+	xasprintf (&path, "%s/w", root);
+	ck_assert_int_eq (chdir (path), 0);
+
+#define URL(fmt) (xfree (url), xasprintf (&url, "http://127.0.0.1:%d/" fmt, port), url)
+
+	ck_assert_int_eq (count_by_index (URL ("a/final.bam"), 1, 1, 300), 2);
+	ck_assert_int_eq (count_by_index (URL ("b/final.bam"), 0, 400, 600), 3);
+	ck_assert_int_eq (count_by_index (URL ("b/final.bam"), 0, 1, 300), 0);
+
+	ck_assert_int_eq (count_by_index (URL ("ca/final.cram"), 1, 1, 300), 2);
+	ck_assert_int_eq (count_by_index (URL ("cb/final.cram"), 0, 400, 600), 3);
+
+	// The extension before the query of the URL
+	ck_assert_int_eq (count_by_index (URL ("a/final.bam?ponga=1"), 1, 1, 300), 2);
+
+	// 'final.bai' in place of 'final.bam.bai'
+	ck_assert_int_eq (count_by_index (URL ("c/final.bam"), 0, 400, 600), 3);
+
+	// The index given as 'data##idx##index'
+	xfree (url);
+	xasprintf (&url, "http://127.0.0.1:%d/d/final.bam##idx##http://127.0.0.1:%d/d/ponga.index",
+			port, port);
+	ck_assert_int_eq (count_by_index (url, 0, 400, 600), 3);
+
+	// No index
+	ck_assert_int_eq (count_by_index (URL ("e/final.bam"), 0, 400, 600), -1);
+
+#undef URL
+
+	// Nothing saved at the working dir
+	ck_assert_int_eq (count_files ("."), 0);
+
+	ck_assert_int_eq (chdir (cwd), 0);
+	kill (pid, SIGTERM);
+	waitpid (pid, NULL, 0);
+
+	xfree (url);
+	xasprintf (&url, "rm -rf %s", root);
+	ck_assert_int_eq (system (url), 0);
+
+	free (cwd);
+	xfree (path);
+	xfree (url);
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
@@ -337,6 +647,7 @@ make_sam_suite (void)
 
 	tcase_add_test (tc_core, test_sam_check_format);
 	tcase_add_test (tc_core, test_sam_strerror);
+	tcase_add_test (tc_core, test_sam_load_index);
 	tcase_add_test (tc_core, test_sam_to_bam);
 	tcase_add_test (tc_core, test_sam_to_bam_fp);
 	tcase_add_test (tc_core, test_sam_test_sorted_order);

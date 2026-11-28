@@ -26,12 +26,15 @@ Each case runs sider with some arguments and checks the exit code
 and that some texts are present at its output (stdout and stderr).
 """
 
+import http.server
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 OK = 0
 FAIL = 1
@@ -75,6 +78,55 @@ class Runner:
             print('    ' + out[-600:].replace('\n', '\n    '))
 
         return out
+
+
+class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    """Serve files with ranges, as htslib reads a remote file"""
+
+    def log_message(self, *args):
+        pass
+
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if not os.path.isfile(path):
+            self.send_error(404)
+            return None
+        f = open(path, 'rb')
+        size = os.fstat(f.fileno()).st_size
+        m = re.match(r'bytes=(\d+)-(\d*)$', self.headers.get('Range', ''))
+        start, end = 0, size - 1
+        if m:
+            start = int(m.group(1))
+            if m.group(2):
+                end = min(int(m.group(2)), size - 1)
+            if start >= size:
+                f.close()
+                self.send_response(416)
+                self.send_header('Content-Range', 'bytes */%d' % size)
+                self.end_headers()
+                return None
+            self.send_response(206)
+            self.send_header('Content-Range',
+                             'bytes %d-%d/%d' % (start, end, size))
+        else:
+            self.send_response(200)
+        self.send_header('Content-Length', str(end - start + 1))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.end_headers()
+        f.seek(start)
+        self.remaining = end - start + 1
+        return f
+
+    def copyfile(self, src, dst):
+        dst.write(src.read(self.remaining))
+
+
+def start_http_server(d):
+    """A HTTP server at localhost for the files at 'd': (server, port)"""
+    handler = lambda *args: RangeHandler(*args, directory=d)
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, server.server_address[1]
 
 
 def main():
@@ -386,6 +438,44 @@ def cases(t, sim):
     t.run('ps: abnormal, but no exon', ps + ann + ['-o', P('ps8'), P('intergenic.sam')],
           expect=['Stored                   0 alignments',
                   'No abnormal fragment overlaps an exon: No retrocopy can be called'])
+
+    # ================= remote alignment file (a local HTTP server)
+    www = P('www')
+    os.makedirs(www)
+    shutil.copy(P('sim.sam'), os.path.join(www, 'remote.sam'))
+    server, port = start_http_server(www)
+    url = 'http://127.0.0.1:%d/remote.sam' % port
+    before = set(os.listdir(t.d))
+
+    try:
+        # As a signed URL: The sample is named without the query
+        t.run('remote: process-sample, signed URL',
+              ps + ann + ['-o', P('ps_url'), url + '?X-Amz-Signature=ponga'],
+              expect=['process-sample summary', '  remote.sam            '])
+        t.run('remote: merge-call, signed URL without index',
+              mc + ref + ['-o', P('mc_url'), P('ps_url/out.db')],
+              expect=['merge-call summary',
+                      "A signed URL needs the URL of its index, as 'data##idx##index'"])
+        t.run('remote: make-vcf, sample name',
+              vcf + ref + ['-o', P('vcf_url'), P('mc_url/out.db')],
+              expect=['make-vcf summary'])
+        with open(P('vcf_url/out.vcf')) as fp:
+            chrom = [l for l in fp if l.startswith('#CHROM')][0]
+        t.run('remote: VCF sample column', ['-V'],
+              expect=['sideRETRO'] if chrom.rstrip('\n').endswith('\tremote')
+              else ['sample column %r' % chrom])
+        t.run('remote: alignment URL not found',
+              ps + ann + ['-o', P('ps_url2'), url + '.missing'], rc=FAIL,
+              expect=["alignment file '%s.missing': No such file or directory" % url])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # htslib saves no index at the working dir
+    t.run('remote: nothing at the working dir', ['-V'],
+          expect=['sideRETRO'] if set(os.listdir(t.d)) - before
+          <= {'ps_url', 'mc_url', 'vcf_url'}
+          else ['new files %r' % (set(os.listdir(t.d)) - before)])
 
     # The index given as 'data##idx##index': The data part
     # is checked, and names the sample

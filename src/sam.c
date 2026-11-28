@@ -82,6 +82,67 @@ sam_strerror (const char *path, int errnum)
 	return strerror (errnum);
 }
 
+/*
+ * The index of the alignment file 'path', into memory.
+ * For a URL, htslib saves the index at the working dir
+ * by its file name - and it uses any file there with
+ * that name, as the index of another sample with the
+ * same file name. So give htslib the URL of the index,
+ * with the names it would look for - the extension
+ * before the query of the URL. A signed URL needs its
+ * own index URL, as 'data##idx##index'
+ */
+hts_idx_t *
+sam_load_index (samFile *fp, const char *path)
+{
+	assert (fp != NULL && path != NULL);
+
+	static const char *cram_ext[] = {".crai", NULL};
+	static const char *bam_ext[] = {".csi", ".bai", NULL};
+
+	kstring_t fnidx = KS_INITIALIZE;
+	kstring_t prev = KS_INITIALIZE;
+	hts_idx_t *idx = NULL;
+	hFILE *probe = NULL;
+	const char **ext = NULL;
+	int replace = 0;
+
+	// A local file - its index is beside it - or the
+	// index given by the user
+	if (!is_url (path) || strstr (path, HTS_IDX_DELIM) != NULL)
+		return sam_index_load3 (fp, path, NULL, HTS_IDX_SILENT_FAIL);
+
+	ext = fp->format.format == cram ? cram_ext : bam_ext;
+
+	for (; *ext != NULL && idx == NULL; ext++)
+		for (replace = 0; replace <= 1 && idx == NULL; replace++)
+			{
+				// 'x.bam.bai', then 'x.bai'
+				if (haddextension (&fnidx, path, replace, *ext) == NULL)
+					log_errno_fatal ("Failed to name the index of '%s'", path);
+
+				// Without extension, both are the same
+				if (prev.s != NULL && !strcmp (prev.s, fnidx.s))
+					continue;
+
+				kputs (fnidx.s, ks_clear (&prev));
+
+				// Quietly: htslib logs an error for a missing
+				// CRAM index
+				probe = hopen (fnidx.s, "r");
+				if (probe == NULL)
+					continue;
+
+				hclose_abruptly (probe);
+				idx = sam_index_load3 (fp, path, fnidx.s, HTS_IDX_SILENT_FAIL);
+			}
+
+	ks_free (&fnidx);
+	ks_free (&prev);
+
+	return idx;
+}
+
 int
 sam_to_bam_fp (FILE *fp, const char *output_file)
 {

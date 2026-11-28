@@ -20,6 +20,7 @@
 
 #include <htslib/sam.h>
 #include <math.h>
+#include <string.h>
 #include <assert.h>
 #include "wrapper.h"
 #include "db.h"
@@ -32,6 +33,8 @@
 #include "thpool.h"
 #include "abnormal.h"
 #include "intron.h"
+#include "utils.h"
+#include "sam.h"
 #include "genotype.h"
 
 /*
@@ -919,12 +922,23 @@ zygosity (ZygosityData *zd)
 
 	chr_tid = chr_std2tid (zd->cs, hdr, zd->tid_chr);
 
-	// Look for the index
-	idx = sam_index_load (fp, zd->path);
+	// Look for the index - into memory
+	idx = sam_load_index (fp, zd->path);
 
 	if (idx == NULL)
 		{
-			log_warn ("No index found for '%s': Read the whole file (slower)", zd->path);
+			if (!is_url (zd->path))
+				log_warn ("No index found for '%s': Read the whole file (slower)",
+						zd->path);
+			else if (strchr (zd->path, '?') != NULL
+					&& strstr (zd->path, HTS_IDX_DELIM) == NULL)
+				log_warn ("No index found for '%s': Read the whole remote file "
+						"(much slower). A signed URL needs the URL of its index, "
+						"as 'data##idx##index'", zd->path);
+			else
+				log_warn ("No index found for '%s': Read the whole remote file "
+						"(much slower)", zd->path);
+
 			zygosity_linear_search (fp, hdr, align, zd, chr_tid);
 		}
 	else
