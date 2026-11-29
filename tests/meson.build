@@ -62,6 +62,15 @@ else
   warning('Out of memory tests are disabled: The linker has no \'--wrap\'')
 endif
 
+# The check executable exports one function, as sider when
+# linked with --export-dynamic: version_shared_object must
+# take it as static, not as a shared object
+export_args = ['-Wl,--export-dynamic-symbol=version_shared_object']
+
+if not cc.has_multi_link_arguments(export_args)
+  export_args = []
+endif
+
 # The sanitized builds: meson halts at the first UBSan error,
 # except for the ones of the libraries at ubsan.supp
 test_env = environment({
@@ -83,7 +92,7 @@ if check_dep.found()
            dependencies : [deps, check_dep],
            link_with    : sider_lib,
                  c_args : wrap_c_args,
-              link_args : wrap_args,
+              link_args : wrap_args + export_args,
                 install : false
   )
 

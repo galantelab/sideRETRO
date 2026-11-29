@@ -104,11 +104,9 @@ version_shared_object (const char *symbol)
 	Dl_info self;
 	void *addr = NULL;
 
+	// Not in any shared object, nor exported by sider
 	addr = dlsym (RTLD_DEFAULT, symbol);
-	if (addr == NULL)
-		return NULL;
-
-	if (dladdr (addr, &info) == 0 || info.dli_fname == NULL)
+	if (addr == NULL || dladdr (addr, &info) == 0 || info.dli_fname == NULL)
 		return NULL;
 
 	// The executable itself, if it exports the symbol
@@ -119,16 +117,18 @@ version_shared_object (const char *symbol)
 	return info.dli_fname;
 }
 
-static void
-print_library (FILE *fp, const char *name, const char *run,
-		const char *built, int wrap, const char *symbol)
+/*
+ * The line of a library: Its version 'run' at run time,
+ * static (from its 'wrap' or not) or shared (the object
+ * 'so'), and the version 'built' of its headers
+ */
+void
+version_print_library (FILE *fp, const char *name, const char *run,
+		const char *built, int wrap, const char *so)
 {
-	const char *so = NULL;
-	int cmp = 0;
+	assert (fp != NULL && name != NULL && run != NULL && built != NULL);
 
-	// A wrap (subprojects/) is always linked static
-	if (!wrap)
-		so = version_shared_object (symbol);
+	int cmp = 0;
 
 	fprintf (fp, "%-6s %s (", name, run);
 
@@ -143,6 +143,15 @@ print_library (FILE *fp, const char *name, const char *run,
 				built, cmp < 0 ? "older" : "newer");
 
 	fprintf (fp, ")\n");
+}
+
+static void
+print_library (FILE *fp, const char *name, const char *run,
+		const char *built, int wrap, const char *symbol)
+{
+	// A wrap (subprojects/) is always linked static
+	version_print_library (fp, name, run, built, wrap,
+			wrap ? NULL : version_shared_object (symbol));
 }
 
 static void

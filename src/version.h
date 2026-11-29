@@ -23,6 +23,8 @@
 
 int          version_cmp           (const char *a, const char *b);
 const char * version_shared_object (const char *symbol);
+void         version_print_library (FILE *fp, const char *name, const char *run,
+                                    const char *built, int wrap, const char *so);
 void         version_print         (FILE *fp);
 
 #endif /* version.h */

@@ -55,7 +55,8 @@ START_TEST (test_version_shared_object)
 	// Not in any shared object
 	ck_assert_ptr_null (version_shared_object ("ponga_no_such_symbol"));
 
-	// Linked into the executable
+	// Linked into the executable, which exports it (see
+	// tests/meson.build)
 	ck_assert_ptr_null (version_shared_object ("version_shared_object"));
 
 #ifdef __GLIBC__
@@ -63,6 +64,52 @@ START_TEST (test_version_shared_object)
 	ck_assert_ptr_nonnull (so);
 	ck_assert_ptr_nonnull (strstr (so, "libc.so"));
 #endif
+}
+END_TEST
+
+static char *
+library_line (const char *run, const char *built, int wrap, const char *so)
+{
+	FILE *fp = NULL;
+	char *buf = NULL;
+	size_t size = 0;
+
+	fp = open_memstream (&buf, &size);
+	ck_assert_ptr_nonnull (fp);
+
+	version_print_library (fp, "htslib", run, built, wrap, so);
+	xfclose (fp);
+
+	return buf;
+}
+
+START_TEST (test_version_print_library)
+{
+	const char *so = "/usr/lib/libhts.so.3";
+	char *line = NULL;
+
+	line = library_line ("1.25", "1.25", 1, NULL);
+	ck_assert_str_eq (line, "htslib 1.25 (static, wrap)\n");
+	free (line);
+
+	line = library_line ("1.25", "1.25", 0, NULL);
+	ck_assert_str_eq (line, "htslib 1.25 (static)\n");
+	free (line);
+
+	line = library_line ("1.25", "1.25", 0, so);
+	ck_assert_str_eq (line, "htslib 1.25 (shared: /usr/lib/libhts.so.3)\n");
+	free (line);
+
+	// The shared object is not the one of the headers
+	line = library_line ("1.22", "1.25", 0, so);
+	ck_assert_str_eq (line, "htslib 1.22 (shared: /usr/lib/libhts.so.3; "
+			"built with 1.25, older at run time)\n");
+	free (line);
+
+	line = library_line ("1.26", "1.25", 0, so);
+	ck_assert_str_eq (line, "htslib 1.26 (shared: /usr/lib/libhts.so.3; "
+			"built with 1.25, newer at run time)\n");
+	free (line);
 }
 END_TEST
 
@@ -112,6 +159,7 @@ make_version_suite (void)
 
 	tcase_add_test (tc_core, test_version_cmp);
 	tcase_add_test (tc_core, test_version_shared_object);
+	tcase_add_test (tc_core, test_version_print_library);
 	tcase_add_test (tc_core, test_version_print);
 	suite_add_tcase (s, tc_core);
 
