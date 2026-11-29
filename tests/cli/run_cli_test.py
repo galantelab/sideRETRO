@@ -31,10 +31,13 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import struct
 import threading
+import zlib
 
 OK = 0
 FAIL = 1
@@ -119,6 +122,57 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
 
     def copyfile(self, src, dst):
         dst.write(src.read(self.remaining))
+
+
+def db_with_source(src, dst, path):
+    """A copy of the database 'src', its alignment file at 'path'"""
+    shutil.copy(src, dst)
+    con = sqlite3.connect(dst)
+    con.execute('UPDATE source SET path = ?', (path,))
+    con.commit()
+    con.close()
+    return dst
+
+
+def itf8(v):
+    """CRAM ITF-8 integer: up to 5 bytes, -1 as 0xffffffff"""
+    v &= 0xffffffff
+    if v < 0x80:
+        return bytes([v])
+    if v < 0x4000:
+        return bytes([0x80 | v >> 8, v & 0xff])
+    if v < 0x200000:
+        return bytes([0xc0 | v >> 16, v >> 8 & 0xff, v & 0xff])
+    if v < 0x10000000:
+        return bytes([0xe0 | v >> 24, v >> 16 & 0xff, v >> 8 & 0xff, v & 0xff])
+    return bytes([0xf0 | v >> 28, v >> 20 & 0xff, v >> 12 & 0xff,
+                  v >> 4 & 0xff, v & 0x0f])
+
+
+def crc(data):
+    return data + struct.pack('<I', zlib.crc32(data))
+
+
+# The EOF container of CRAM 3.0, as htslib writes it
+CRAM_EOF = bytes.fromhex('0f000000ffffffff0fe0454f4600000000010005bdd94f'
+                         '00010006060100010001'
+                         '00ee63014b')
+
+
+def write_cram(path, header):
+    """A CRAM 3.0 with the SAM 'header' and no alignment"""
+    text = header.encode()
+    data = struct.pack('<i', len(text)) + text
+    # Raw block of the file header: method, content type, content id
+    block = crc(bytes([0, 0]) + itf8(0) + itf8(len(data)) + itf8(len(data)) + data)
+    # Container: length, ref id, start, span, records, record counter
+    # and bases (LTF-8, here as ITF-8 of small numbers), blocks, landmarks
+    head = crc(struct.pack('<i', len(block)) + itf8(0) + itf8(0) + itf8(0)
+               + itf8(0) + itf8(0) + itf8(0) + itf8(1) + itf8(0))
+    with open(path, 'wb') as fp:
+        fp.write(b'CRAM' + bytes([3, 0]) + b'ponga'.ljust(20, b'\0'))
+        fp.write(head + block + CRAM_EOF)
+    return path
 
 
 def start_http_server(d):
@@ -219,6 +273,26 @@ def cases(t, sim):
           rc=FAIL, expect=["--cram-reference 'ponga.fa': No such file"])
     t.run('ps: cram-reference not FASTA', ps + ann + ['-R', P('genes.gtf')] + sam,
           rc=FAIL, expect=["--cram-reference '%s': Not a FASTA file" % P('genes.gtf')])
+    # Header-only CRAM files: Their @SQ tell where the reference is
+    noref = {'REF_PATH': '', 'REF_CACHE': ''}
+    sq = '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000'
+    m5 = '\tM5:' + '0' * 32
+    write_cram(P('ur_gone.cram'), sq + m5 + '\tUR:/it-must-not-exist/ref.fa\n')
+    write_cram(P('ur_none.cram'), sq + m5 + '\n')
+    write_cram(P('ur_url.cram'), sq + m5 + '\tUR:https://ponga.invalid/ref.fa\n')
+    write_cram(P('no_m5.cram'), sq + '\n')
+    for name, why in (('ur_gone', 'UR is gone'), ('ur_none', 'no UR'),
+                      ('ur_url', 'UR is remote')):
+        t.run('ps: CRAM without reference, ' + why,
+              ps + ann + ['-o', P('ps_' + name), P(name + '.cram')], rc=FAIL, env=noref,
+              expect=["alignment file '%s': A CRAM needs its reference: Pass "
+                      "--cram-reference, or set REF_PATH/REF_CACHE" % P(name + '.cram')])
+    t.run('ps: CRAM with reference by REF_PATH',
+          ps + ann + ['-o', P('ps_ref_path'), P('ur_gone.cram')],
+          env={'REF_PATH': P('cache') + '/%s'}, expect=['process-sample summary'])
+    t.run('ps: CRAM without M5 needs no reference',
+          ps + ann + ['-o', P('ps_no_m5'), P('no_m5.cram')], env=noref,
+          expect=['process-sample summary'])
     t.run('ps: help, CRAM options', ps + ['-h'],
           expect=['CRAM Options:', '-R, --cram-reference'])
     t.run('ps: reciprocal with -F', ps + ann + ['-r', '-F', '0.5'] + sam,
@@ -292,6 +366,11 @@ def cases(t, sim):
     t.run('mc: alignment file not found', mc + ref + [P('ps/sim.db'), P('ps5/out.db')],
           rc=FAIL, expect=["alignment file '%s' of the database '%s': No such file"
                            % (P('sim_gone.sam'), P('ps5/out.db'))])
+    t.run('mc: CRAM without reference',
+          mc + ref + [db_with_source(P('ps/sim.db'), P('cram.db'), P('ur_gone.cram'))],
+          rc=FAIL, env=noref,
+          expect=["alignment file '%s' of the database '%s': A CRAM needs its reference"
+                  % (P('ur_gone.cram'), P('cram.db'))])
     t.run('mc: blacklist not BED', mc + ['-B', P('notbed.bed')] + db, rc=FAIL,
           expect=["--blacklist-region '%s': Not a BED file" % P('notbed.bed')])
     t.run('mc: blacklist not GTF', mc + ['-B', P('notgtf.gtf')] + db, rc=FAIL,

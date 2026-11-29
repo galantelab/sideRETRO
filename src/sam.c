@@ -165,7 +165,11 @@ sam_load_index (samFile *fp, const char *path)
  * htslib can find the reference of the CRAM 'path': Given
  * by the user (--cram-reference), by REF_PATH or REF_CACHE,
  * or by the tag 'UR' of every @SQ - a local file. Since
- * htslib 1.22, it does not download it from EBI anymore
+ * htslib 1.22, it does not download it from EBI anymore.
+ * An @SQ without 'M5' has no reference to look up: Its
+ * CRAM keeps the sequences (no_ref), or htslib embedded
+ * the reference - or the reading fails, with the hint
+ * of sam_read_error
  */
 int
 sam_cram_reference_found (const char *path, const char *cram_reference)
@@ -197,6 +201,9 @@ sam_cram_reference_found (const char *path, const char *cram_reference)
 
 	for (i = 0; found && i < sam_hdr_nref (hdr); i++)
 		{
+			if (sam_hdr_find_tag_pos (hdr, "SQ", i, "M5", &ur) < 0)
+				continue;
+
 			if (sam_hdr_find_tag_pos (hdr, "SQ", i, "UR", &ur) < 0)
 				{
 					found = 0;

@@ -714,6 +714,10 @@ If none of them gives the reference, **sideRETRO** stops before running::
 
   sider: alignment file 'file.cram': A CRAM needs its reference: Pass --cram-reference, or set REF_PATH/REF_CACHE
 
+A CRAM whose ``@SQ`` lines have no MD5 checksum (``M5``) has no reference to
+look up - as one written with ``no_ref``, that keeps the sequences of its reads:
+**sideRETRO** reads it as it is.
+
 .. note::
    Since version 1.22, **htslib** does not download the reference from the
    `CRAM Reference Registry <https://www.ebi.ac.uk/ena/cram/>`_ of EBI anymore.
