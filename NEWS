@@ -1,3 +1,43 @@
+Version 1.15.0
+
+* Remote alignment files: 'process-sample' and
+  'merge-call' read SAM/BAM/CRAM by URL - s3://, gs://,
+  https://, ftp:// - through htslib and libcurl.
+  'merge-call' genotypes a remote sample reading only the
+  index windows, and loads its index into memory, not at
+  the working dir. A signed URL takes its index as
+  'data##idx##index'.
+
+* New option --cram-reference (-R) at 'process-sample' and
+  'merge-call': The reference genome of the CRAM files.
+  Without it, REF_PATH/REF_CACHE or a local UR at @SQ, the
+  run stops before starting. htslib no longer downloads
+  the reference from EBI.
+
+* 'merge-call': Genotyping an indexed CRAM used its freed
+  index at the end of each sample - a possible crash,
+  since 0.12.0.
+
+* 'sider -V' shows how sider was built and the libraries
+  it runs with: Their versions, static or shared, and the
+  version built with when it differs.
+
+* The input files are checked before running: A missing
+  file, or one of another format, stops with the reason,
+  instead of a core dump later. The parser errors name the
+  file.
+
+* 'make-vcf' stops when no chromosome of the retrocopies
+  is at the reference: Every record was REF 'N' - and
+  PASS.
+
+* htslib 1.25 is required. The fallback builds it and its
+  deps static - libcurl, OpenSSL, xz, bzip2, libdeflate -
+  with SQLite 3.54.1 and zlib 1.3.2.
+
+* Docker image: Based on ubuntu:26.04, with the CA
+  certificates for https:// and s3://.
+
 Version 1.14.0
 
 * New filter NoParentalMate: Is there a copy longer than
