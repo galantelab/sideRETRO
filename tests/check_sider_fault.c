@@ -25,6 +25,10 @@
  * when a test arms it, and calls the real function otherwise
  */
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -454,6 +458,37 @@ START_TEST (test_sam_close_fail)
 }
 END_TEST
 
+#if SIDER_HTSLIB_WRAP
+/*
+ * The index URL of a remote file cannot be named: Out of
+ * memory at htslib - linked static from its wrap, so the
+ * wrapped realloc is the one it calls
+ */
+START_TEST (test_sam_load_index_name_fail)
+{
+	char sam[] = "/tmp/ponga.sam.XXXXXX";
+	const char *url = "http://ponga.invalid/ponga.bam";
+	samFile *fp = NULL;
+	FILE *out = NULL;
+
+	out = xfdopen (xmkstemp (sam), "w");
+	xfprintf (out, "%s", fault_sam);
+	xfclose (out);
+
+	fp = sam_open (sam, "r");
+	ck_assert_ptr_nonnull (fp);
+	xunlink (sam);
+
+	// htslib sets up its URL schemes at the first use,
+	// which allocates too
+	ck_assert_int_eq (hisremote (url), 1);
+
+	fault_inject (FAULT_REALLOC);
+	sam_load_index (fp, url);
+}
+END_TEST
+#endif
+
 START_TEST (test_sam_strerror_no_feature)
 {
 	const char *s3 = "s3://ponga/ponga.bam";
@@ -766,6 +801,9 @@ make_fault_suite (void)
 	tcase_add_exit_test (tc_abort, test_sam_hdopen_fail,    EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_sam_hts_hopen_fail, EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_sam_bam_init1_fail, EXIT_FAILURE);
+#if SIDER_HTSLIB_WRAP
+	tcase_add_exit_test (tc_abort, test_sam_load_index_name_fail, EXIT_FAILURE);
+#endif
 
 	tcase_add_test (tc_core, test_sam_hdr_write_fail);
 	tcase_add_test (tc_core, test_sam_close_fail);

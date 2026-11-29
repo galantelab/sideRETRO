@@ -33,6 +33,7 @@
 #include "../src/wrapper.h"
 #include "../src/sam.h"
 #include <htslib/faidx.h>
+#include <htslib/bgzf.h>
 
 static const char *sam_str =
 	"@SQ\tSN:PONGA\tLN:520052\n"
@@ -636,6 +637,37 @@ read_cram (const char *cram, const char *ref, int *rc)
 	return n;
 }
 
+/*
+ * The file opens, but its header cannot be read: A BAM
+ * cut inside its header text - htslib reads the header
+ * of a CRAM at the opening
+ */
+START_TEST (test_sam_cram_reference_bad_header)
+{
+	char bam[] = "/tmp/ponga_bad_header.bam-XXXXXX";
+	const char magic[] = "BAM\1";
+	int32_t l_text = 100;
+	BGZF *fp = NULL;
+
+	unsetenv ("REF_PATH");
+	unsetenv ("REF_CACHE");
+
+	close (xmkstemp (bam));
+	fp = bgzf_open (bam, "w");
+	ck_assert_ptr_nonnull (fp);
+
+	ck_assert_int_eq (bgzf_write (fp, magic, 4), 4);
+	ck_assert_int_eq (bgzf_write (fp, &l_text, 4), 4);
+	ck_assert_int_eq (bgzf_write (fp, "@HD", 3), 3);
+	ck_assert_int_eq (bgzf_close (fp), 0);
+
+	ck_assert_int_eq (sam_check_format (bam), 1);
+	ck_assert_int_eq (sam_cram_reference_found (bam, NULL), 0);
+
+	xunlink (bam);
+}
+END_TEST
+
 START_TEST (test_sam_cram_reference)
 {
 	const char *sam_text =
@@ -662,6 +694,9 @@ START_TEST (test_sam_cram_reference)
 
 	unsetenv ("REF_PATH");
 	unsetenv ("REF_CACHE");
+
+	// No file, no header to look at
+	ck_assert_int_eq (sam_cram_reference_found ("/it-must-not-exist/ponga.cram", NULL), 0);
 
 	ck_assert_ptr_nonnull (mkdtemp (root));
 	xasprintf (&ref, "%s/ref.fa", root);
@@ -926,6 +961,7 @@ make_sam_suite (void)
 	tcase_add_test (tc_core, test_sam_strerror);
 	tcase_add_test (tc_core, test_sam_load_index);
 	tcase_add_test (tc_core, test_sam_cram_reference);
+	tcase_add_test (tc_core, test_sam_cram_reference_bad_header);
 	tcase_add_test (tc_core, test_sam_to_bam);
 	tcase_add_test (tc_core, test_sam_to_bam_fp);
 	tcase_add_test (tc_core, test_sam_test_sorted_order);

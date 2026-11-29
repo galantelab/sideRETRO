@@ -366,6 +366,14 @@ def cases(t, sim):
     t.run('mc: alignment file not found', mc + ref + [P('ps/sim.db'), P('ps5/out.db')],
           rc=FAIL, expect=["alignment file '%s' of the database '%s': No such file"
                            % (P('sim_gone.sam'), P('ps5/out.db'))])
+    t.run('mc: alignment URL of an unknown scheme',
+          mc + ref + [db_with_source(P('ps/sim.db'), P('scheme.db'), 'ponga://x/sim.sam')],
+          rc=FAIL, expect=["alignment file 'ponga://x/sim.sam' of the database '%s': "
+                           "Protocol not supported" % P('scheme.db')])
+    t.run('mc: alignment file not SAM/BAM/CRAM',
+          mc + ref + [db_with_source(P('ps/sim.db'), P('notsam.db'), P('ref.fa'))],
+          rc=FAIL, expect=["alignment file '%s' of the database '%s': Not a SAM/BAM/CRAM file"
+                           % (P('ref.fa'), P('notsam.db'))])
     t.run('mc: CRAM without reference',
           mc + ref + [db_with_source(P('ps/sim.db'), P('cram.db'), P('ur_gone.cram'))],
           rc=FAIL, env=noref,
@@ -544,6 +552,7 @@ def cases(t, sim):
     www = P('www')
     os.makedirs(www)
     shutil.copy(P('sim.sam'), os.path.join(www, 'remote.sam'))
+    shutil.copy(P('sim.sam'), os.path.join(www, 'plain'))
     server, port = start_http_server(www)
     url = 'http://127.0.0.1:%d/remote.sam' % port
     before = set(os.listdir(t.d))
@@ -565,6 +574,14 @@ def cases(t, sim):
         t.run('remote: VCF sample column', ['-V'],
               expect=['sideRETRO'] if chrom.rstrip('\n').endswith('\tremote')
               else ['sample column %r' % chrom])
+        # No extension: Both names of the index are the same
+        t.run('remote: process-sample, no extension',
+              ps + ann + ['-o', P('ps_url3'), url.replace('remote.sam', 'plain')],
+              expect=['process-sample summary'])
+        t.run('remote: merge-call, no index',
+              mc + ref + ['-o', P('mc_url3'), P('ps_url3/out.db')],
+              expect=['merge-call summary', 'Read the whole remote file (much slower)'],
+              absent=['A signed URL'])
         t.run('remote: alignment URL not found',
               ps + ann + ['-o', P('ps_url2'), url + '.missing'], rc=FAIL,
               expect=["alignment file '%s.missing': No such file or directory" % url])
@@ -575,7 +592,7 @@ def cases(t, sim):
     # htslib saves no index at the working dir
     t.run('remote: nothing at the working dir', ['-V'],
           expect=['sideRETRO'] if set(os.listdir(t.d)) - before
-          <= {'ps_url', 'mc_url', 'vcf_url'}
+          <= {'ps_url', 'mc_url', 'vcf_url', 'ps_url3', 'mc_url3'}
           else ['new files %r' % (set(os.listdir(t.d)) - before)])
 
     # The index given as 'data##idx##index': The data part
