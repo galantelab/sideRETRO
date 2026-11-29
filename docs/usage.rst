@@ -32,7 +32,7 @@ command. ``sider -V`` shows the installed version, how it was built and the
 libraries it runs with - worth pasting into a bug report::
 
   $ sider -V
-  sideRETRO 1.14.0
+  sideRETRO 1.15.0
   Built with gcc 16.2.1 (ld.bfd), buildtype release, x86_64-linux
   htslib 1.25 (static, wrap)
          libcurl=yes S3=yes GCS=yes libdeflate=yes lzma=yes bzip2=yes plugins=no htscodecs=1.6.7
