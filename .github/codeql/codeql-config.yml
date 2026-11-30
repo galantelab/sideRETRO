@@ -1,0 +1,4 @@
+name: "sideRETRO CodeQL configuration"
+
+paths-ignore:
+  - "subprojects/**"
