@@ -272,8 +272,11 @@ The fields are grouped by subject. Fields without a value are
 | TSITETR        | **Tandem repeat** at the target site, as ``UNIT:SPAN``:  |
 |                | A unit of 1 to 6 bases repeated at least 3 times along   |
 |                | at least 10 bases of the reference, touching the         |
-|                | breakpoints or the bases between them. ``TSITE`` and     |
-|                | ``TSDLEN`` are unreliable then. See                      |
+|                | breakpoints or the bases between them; or a target site  |
+|                | duplication of at least 7 bases as one unit of a longer  |
+|                | repeat, with a copy beside it at the reference or at the |
+|                | clipped sequences. ``TSITE`` and ``TSDLEN`` are          |
+|                | unreliable then. See                                     |
 |                | :ref:`Tandem repeats <method_tsite_repeat>`              |
 +----------------+----------------------------------------------------------+
 | TSD            | The TSD sequence: The reference bases from RBKP to LBKP. |

@@ -1204,6 +1204,140 @@ START_TEST (test_vcf_tsite_repeat)
 }
 END_TEST
 
+START_TEST (test_vcf_tsd_unit)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char vcf_file[] = "/tmp/ponga.vcf.XXXXXX";
+	char fasta_file[] = "/tmp/ponga.fa.XXXXXX";
+	sqlite3 *db = NULL;
+	FILE *fp = NULL;
+	int fd = 0;
+
+	db = create_db (db_file);
+	create_vcf (vcf_file);
+	populate_db (db);
+
+	/*
+	* chrY (700 bases) with target sites (1-based) of 12
+	* bases, as units of a longer repeat or not:
+	* - 301-312, with a copy at 314-325 (period 13);
+	* - 401-412, with a copy at 413-424 of 2 mismatches;
+	* - 461-472, with a copy at 449-460 of 1 mismatch;
+	* - 541-552 (CGGCGAGCTTTA), without a copy;
+	* and 621-626, of 6 bases, with a copy at 627-632
+	*/
+	fd = xmkstemp (fasta_file);
+	fp = xfdopen (fd, "w");
+	xfprintf (fp, "%s",
+		">chrY\n"
+		"GCTAAAGACAATTACATAACATACACGTCAGCACGAAACTTGTTGGCCCAGTGTGAATCG\n"
+		"CTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGTCCACCCCATCGGAC\n"
+		"TGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATTTTGACAGGTCACGCAGAGGC\n"
+		"GCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCTGATTTACCCACTCTGCCAAA\n"
+		"CTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATAATGCGTTCGCTCTATTGACT\n"
+		"CAAGTGGCTCCATCAAGTGGCTCCAGAGTTATGGAACAAGGACGCTGTCTGAGACTAGAA\n"
+		"GACAGATAGTGCACACGACCGGCGTCGGAGAAACTCTATTTGAACTTAGCTGTGCACTTA\n"
+		"TCTGCCGTAGGGGCAGCGCAGTATGCCACTAGTTTCAGACCTAGTGTCAGACAAACGATT\n"
+		"AACTGATAAATGAGCCCTTTATGACACGGGCATATGACTGGTTTACGATAGTATGTCCAA\n"
+		"CGGCGAGCTTTACATTTGCTGTGAGAGGTACAGGGATTAGTGAGAAGCCGTGCGTATCAA\n"
+		"TTCGTACCTTGGGGGTCGTTTCGCCTTCGCCTCCACGAGCGGCATTTCTGGATGGCCAGC\n"
+		"TTTTGACATTTAATTTCACCCATAAACCAGCGTAAAGCTG\n"
+		);
+	xfclose (fp);
+
+	VCFOption opt = {
+		.min_tsd = VCF_DEFAULT_MIN_TSD,
+		.fasta_file = fasta_file,
+		.min_qual = VCF_DEFAULT_MIN_QUAL,
+		.min_mapq = VCF_DEFAULT_MIN_MAPQ,
+		.min_sr = VCF_DEFAULT_MIN_SR,
+		.max_tsd = VCF_DEFAULT_MAX_TSD
+	};
+
+	// Without the poly-A, its only possible hallmark is
+	// the TSD
+	db_exec (db, "UPDATE retrocopy SET polya_sr = 0 WHERE id = 8");
+
+	/*
+	* The chrY retrocopy with its breakpoints moved and the
+	* clipped sequences at them (SQL values). The clips of
+	* the right breakpoint come before the site, and the
+	* ones of the left breakpoint after it. A NULL 'tr'
+	* means no repeat, and the TSD is a hallmark ('tsd')
+	*/
+	struct
+	{
+		int left;
+		int right;
+		const char *left_seq;
+		const char *right_seq;
+		const char *tr;
+		int tsd;
+	} cases[] = {
+		// A copy at the reference, after a gap of 1 base
+		{312, 301, "NULL", "NULL", ";TSITETR=CAAGTGGCTCCAT:25", 0},
+		// Too different: 2 mismatches in 12 bases
+		{412, 401, "NULL", "NULL", NULL, 1},
+		// A copy before it, of 1 mismatch
+		{472, 461, "NULL", "NULL", ";TSITETR=CTAGTTTCAGAC:24", 0},
+		// No copy, neither at the clips
+		{552, 541, "NULL", "NULL", NULL, 1},
+		{552, 541, "'GATTACAGATTACAGATTACA'", "NULL", NULL, 1},
+		// A copy at the clip after the site - longer
+		// than the copy, it is cut
+		{552, 541, "'CGGCGAGCTTTAGATTACAGATTACA'", "NULL",
+			";TSITETR=CGGCGAGCTTTA:24", 0},
+		// A copy at the clip before the site, one base
+		// shorter (period 11) and with 1 mismatch: The
+		// sample has the unit once more
+		{552, 541, "NULL", "'GATTACAGATTACACGGCGAGCTTT'",
+			";TSITETR=CGGCGAGCTTT:23", 0},
+		// A short unit is not taken: Just 2 copies
+		{626, 621, "NULL", "NULL", NULL, 1}
+	};
+
+	char sql[256] = {};
+	int i = 0;
+
+	for (i = 0; i < (int) (sizeof (cases) / sizeof (cases[0])); i++)
+		{
+			snprintf (sql, sizeof (sql),
+					"UPDATE retrocopy SET\n"
+					"	breakpoint_left = %d, breakpoint_left_sr = 1,\n"
+					"	breakpoint_right = %d, breakpoint_right_sr = 1\n"
+					"WHERE id = 8",
+					cases[i].left, cases[i].right);
+			db_exec (db, sql);
+
+			snprintf (sql, sizeof (sql),
+					"UPDATE insertion SET left_seq = %s, right_seq = %s\n"
+					"WHERE retrocopy_id = 8",
+					cases[i].left_seq, cases[i].right_seq);
+			db_exec (db, sql);
+
+			vcf (db, vcf_file, &opt);
+
+			ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", "chrY\t"),
+					"case %d: retrocopy not found", i);
+
+			if (cases[i].tr != NULL)
+				ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", cases[i].tr),
+						"case %d: '%s' not found", i, cases[i].tr);
+			else
+				ck_assert_msg (!grep_vcf_record (vcf_file, "\tRTC000008\t", ";TSITETR="),
+						"case %d: unexpected TSITETR", i);
+
+			ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", ";HALLMARKS=TSD;")
+					== cases[i].tsd, "case %d: HALLMARKS", i);
+		}
+
+	db_close (db);
+	xunlink (db_file);
+	xunlink (vcf_file);
+	xunlink (fasta_file);
+}
+END_TEST
+
 START_TEST (test_vcf_non_primary)
 {
 	char db_file[] = "/tmp/ponga.db.XXXXXX";
@@ -1506,6 +1640,7 @@ make_vcf_suite (void)
 	tcase_add_test (tc_core, test_vcf_intron_retention);
 	tcase_add_test (tc_core, test_vcf_target_site);
 	tcase_add_test (tc_core, test_vcf_tsite_repeat);
+	tcase_add_test (tc_core, test_vcf_tsd_unit);
 	tcase_add_test (tc_core, test_vcf_non_primary);
 	tcase_add_test (tc_core, test_vcf_pgmates);
 	suite_add_tcase (s, tc_core);

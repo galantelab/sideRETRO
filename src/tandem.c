@@ -96,3 +96,80 @@ tandem_repeat_find (const char *seq, long len, long from, long to,
 
 	return found;
 }
+
+/*
+ * The bases that differ between the 'k' bases at 'a' and
+ * at 'b': An unknown base (N) always differs
+ */
+static int
+tandem_mismatches (const char *a, const char *b, int k)
+{
+	int n = 0;
+	int i = 0;
+
+	for (i = 0; i < k; i++)
+		if (a[i] != b[i] || a[i] == 'N')
+			n++;
+
+	return n;
+}
+
+/*
+ * The 'k' bases at 'seq + start' (of 'len' bases, upper
+ * case) as a unit with a copy beside it: The copy starts
+ * 'p' bases before or after, with 'p' from k - 'shift' to
+ * k + 'shift' - the copies may overlap or have a gap of a
+ * few bases. It may have up to 'mismatches' different
+ * bases. Among the copies found, the one with the fewest
+ * mismatches wins, then the nearest period to 'k'. The
+ * repeat starts at the first copy, its unit is the 'p'
+ * bases from there and it spans both copies. Return 1 and
+ * fill 'tr' if found, or 0
+ */
+int
+tandem_unit_copy (const char *seq, long len, long start, int k,
+		int shift, int mismatches, TandemRepeat *tr)
+{
+	assert (seq != NULL && tr != NULL);
+	assert (k > 0 && shift >= 0 && k + shift <= TANDEM_MAX_COPY_UNIT);
+	assert (start >= 0 && start + k <= len);
+
+	long copy = 0;
+	long first = 0;
+	int best = mismatches + 1;
+	int found = 0;
+	int n = 0;
+	int d = 0;
+	int p = 0;
+	int side = 0;
+
+	memset (tr, 0, sizeof (TandemRepeat));
+
+	for (d = 0; d <= shift; d++)
+		for (p = k - d; p <= k + d; p += d > 0 ? 2 * d : 1)
+			for (side = -1; side <= 1; side += 2)
+				{
+					if (p <= 0)
+						continue;
+
+					copy = start + side * p;
+					if (copy < 0 || copy + k > len)
+						continue;
+
+					n = tandem_mismatches (seq + start, seq + copy, k);
+					if (n >= best)
+						continue;
+
+					best = n;
+					first = side < 0 ? copy : start;
+
+					tr->start = first;
+					tr->span = p + k;
+					tr->unit_len = p;
+					memcpy (tr->unit, seq + first, p);
+					tr->unit[p] = '\0';
+					found = 1;
+				}
+
+	return found;
+}

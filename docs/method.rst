@@ -647,6 +647,29 @@ With no breakpoint there is no site, and nothing is searched.
 ``TSITE`` and ``TSDLEN`` are still reported, but they are unreliable
 when ``TSITETR`` is present.
 
+**Is the duplication just one copy of a longer repeat?** A unit longer
+than 6 bases may be repeated only twice, as in a minisatellite, and
+still fool the breakpoints: The reads are clipped at the borders of one
+unit, and the bases between them look like a duplication. So a target
+site duplication of at least 7 bases is checked for a copy beside it,
+whose start is from 3 bases nearer to 3 bases farther than its length,
+with up to one mismatch for each 10 bases (an unknown base never
+matches). The copy is searched at two places:
+
+* At the **reference**: The site is a minisatellite. In a TCGA tumor,
+  a 25 bases duplication had an exact copy one base apart (a unit of 26
+  bases).
+* At the **clipped sequences** of the breakpoints - the ones of the
+  right breakpoint come before the site, and the ones of the left
+  breakpoint after it: The sample has the unit once more than the
+  reference. In exomes, a 23 bases duplication had its unit (22 bases)
+  repeated in the clips.
+
+Such a repeat is reported at ``TSITETR`` too, as the unit (from the
+first copy, as long as the period) and the span of both copies
+(``GGCCCGCGCCCCCCAGCCCCCGCCCA:51``). Units of up to 6 bases are left to
+the search above.
+
 .. _method_polya:
 
 Poly-A tail and polarity

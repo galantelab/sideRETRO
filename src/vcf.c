@@ -106,6 +106,15 @@ vcf_filter_lookup (const char *id)
 #define VCF_TSITE_FLANK  50
 #define VCF_TSITE_MARGIN 3
 
+// A target site duplication as one unit of a longer
+// repeat: From VCF_TSD_UNIT_MIN bases - shorter units are
+// the tandem repeats above - with a copy beside it, up to
+// VCF_TSD_UNIT_SHIFT bases nearer or farther than its
+// length, and one mismatch for each VCF_TSD_UNIT_DIFF bases
+#define VCF_TSD_UNIT_MIN   7
+#define VCF_TSD_UNIT_SHIFT 3
+#define VCF_TSD_UNIT_DIFF  10
+
 // Retrocopy ID at the VCF, rnames and FASTA files
 #define VCF_ID_FMT "RTC%06d"
 
@@ -383,10 +392,13 @@ vcf_print_header (const List *hl, Hash *contig_len,
 		" The insertion was merged from the retrocopies at its two flanks (merge-call --max-tsd-del)\">\n"
 		"##INFO=<ID=TSITETR,Number=1,Type=String,Description=\"Tandem repeat at the target site, as UNIT:SPAN:"
 		" A unit of 1 to 6 bases repeated at least 3 times, side by side, along at least 10 bases of the"
-		" reference, touching the breakpoints or the bases between them. The breakpoints may slide along it,"
-		" so TSITE and TSDLEN are unreliable\">\n"
+		" reference, touching the breakpoints or the bases between them; or the target site duplication of"
+		" at least %d bases as one unit of a longer repeat, with a copy beside it (period within %d bases"
+		" of its length, one mismatch per %d bases) at the reference or at the clipped sequences. The"
+		" breakpoints may slide along it, so TSITE and TSDLEN are unreliable\">\n"
 		"##FILTER=<ID=PASS,Description=\"All filters passed\">\n",
-		opt->min_tsd, opt->min_tsd - 1);
+		opt->min_tsd, opt->min_tsd - 1, VCF_TSD_UNIT_MIN, VCF_TSD_UNIT_SHIFT,
+		VCF_TSD_UNIT_DIFF);
 
 	for (i = 0; filter_defs[i].id != NULL; i++)
 		if (!(opt->disabled_filters & filter_defs[i].flag))
@@ -1188,8 +1200,67 @@ vcf_region_lookup (Hash *fidx, const char *chr, long start, long end)
 }
 
 /*
+ * The target site duplication of 'b' - its 'k' bases at
+ * 'seq + offset', the reference - as one unit of a longer
+ * repeat, with a copy beside it: At the reference, as a
+ * minisatellite, or at the clipped sequences of the
+ * breakpoints, when the sample has the stretch once more
+ * than the reference. The clips of the right breakpoint
+ * come before the target site, and the ones of the left
+ * breakpoint after it. Return 1 and fill 'tr' with the
+ * longest one, or 0
+ */
+static int
+vcf_tsd_unit (const VCFBody *b, const char *seq, long len, long offset,
+		int k, TandemRepeat *tr)
+{
+	TandemRepeat cur = {};
+	char *buf = NULL;
+	long right_len = 0;
+	long left_len = 0;
+	int max = k + VCF_TSD_UNIT_SHIFT;
+	int mismatches = k / VCF_TSD_UNIT_DIFF;
+
+	memset (tr, 0, sizeof (TandemRepeat));
+
+	if (tandem_unit_copy (seq, len, offset, k, VCF_TSD_UNIT_SHIFT,
+				mismatches, &cur))
+		*tr = cur;
+
+	// Up to 'max' bases of each clip, next to the site
+	if (strcmp (b->right_seq, "?"))
+		right_len = strlen (b->right_seq);
+	if (right_len > max)
+		right_len = max;
+
+	if (strcmp (b->left_seq, "?"))
+		left_len = strlen (b->left_seq);
+	if (left_len > max)
+		left_len = max;
+
+	if (right_len + left_len == 0)
+		return tr->span > 0;
+
+	buf = xcalloc (right_len + k + left_len + 1, sizeof (char));
+
+	memcpy (buf, b->right_seq + strlen (b->right_seq) - right_len, right_len);
+	memcpy (buf + right_len, seq + offset, k);
+	memcpy (buf + right_len + k, b->left_seq, left_len);
+
+	if (tandem_unit_copy (buf, right_len + k + left_len, right_len, k,
+				VCF_TSD_UNIT_SHIFT, mismatches, &cur)
+			&& cur.span > tr->span)
+		*tr = cur;
+
+	xfree (buf);
+	return tr->span > 0;
+}
+
+/*
  * The longest tandem repeat at the target site of 'b',
- * if any. Return 1 and fill 'tr', or 0
+ * if any: A short unit repeated at the reference, or the
+ * target site duplication as one unit of a longer repeat.
+ * Return 1 and fill 'tr', or 0
  */
 static int
 vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
@@ -1199,6 +1270,7 @@ vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
 	const char *seq = NULL;
 	long start = 0;
 	long end = 0;
+	long k = 0;
 	int n = 0;
 	int i = 0;
 
@@ -1219,6 +1291,16 @@ vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
 			if (tandem_repeat_find (seq, end - start + 1,
 						site[i][0] - VCF_TSITE_MARGIN - start,
 						site[i][1] + VCF_TSITE_MARGIN - start, &cur)
+					&& cur.span > tr->span)
+				*tr = cur;
+
+			// A duplication: Both breakpoints, at one site
+			k = site[i][1] - site[i][0] + 1;
+			if (n == 1 && b->breakpoint_left_sr > 0 && b->breakpoint_right_sr > 0
+					&& b->breakpoint_left >= b->breakpoint_right
+					&& k >= VCF_TSD_UNIT_MIN
+					&& vcf_tsd_unit (b, seq, end - start + 1, site[i][0] - start,
+						k, &cur)
 					&& cur.span > tr->span)
 				*tr = cur;
 		}

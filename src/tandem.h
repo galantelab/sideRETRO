@@ -29,6 +29,13 @@
 #define TANDEM_MIN_COPIES 3
 #define TANDEM_MIN_SPAN   10
 
+/*
+ * A longer unit, of up to TANDEM_MAX_COPY_UNIT bases, with a
+ * single copy beside it - and it may differ a little: A
+ * minisatellite, or a stretch that the sample has twice
+ */
+#define TANDEM_MAX_COPY_UNIT 128
+
 struct _TandemRepeat
 {
 	// Offset of the first base at the sequence
@@ -37,12 +44,15 @@ struct _TandemRepeat
 	long span;
 	// The unit, as it is at the start
 	int  unit_len;
-	char unit[TANDEM_MAX_UNIT + 1];
+	char unit[TANDEM_MAX_COPY_UNIT + 1];
 };
 
 typedef struct _TandemRepeat TandemRepeat;
 
 int tandem_repeat_find (const char *seq, long len, long from, long to,
 		TandemRepeat *tr);
+
+int tandem_unit_copy (const char *seq, long len, long start, int k,
+		int shift, int mismatches, TandemRepeat *tr);
 
 #endif /* tandem.h */

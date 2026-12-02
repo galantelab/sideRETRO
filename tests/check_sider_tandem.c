@@ -152,6 +152,92 @@ START_TEST (test_tandem_unknown)
 }
 END_TEST
 
+START_TEST (test_tandem_unit_copy)
+{
+	TandemRepeat tr = {};
+
+	// ACGTTGCA at 4, its copy right after it
+	const char *after = "TTTTACGTTGCAACGTTGCAGGGG";
+
+	ck_assert_int_eq (tandem_unit_copy (after, strlen (after), 4, 8, 0, 0, &tr), 1);
+	ck_assert_int_eq (tr.start, 4);
+	ck_assert_int_eq (tr.span, 16);
+	ck_assert_int_eq (tr.unit_len, 8);
+	ck_assert_str_eq (tr.unit, "ACGTTGCA");
+
+	// The same, from the copy: It is found before
+	ck_assert_int_eq (tandem_unit_copy (after, strlen (after), 12, 8, 0, 0, &tr), 1);
+	ck_assert_int_eq (tr.start, 4);
+	ck_assert_int_eq (tr.span, 16);
+
+	// A gap of 2 bases: The period is 10
+	const char *gap = "TTTTACGTTGCAGGACGTTGCATTTT";
+
+	ck_assert_int_eq (tandem_unit_copy (gap, strlen (gap), 4, 8, 1, 0, &tr), 0);
+	ck_assert_int_eq (tandem_unit_copy (gap, strlen (gap), 4, 8, 2, 0, &tr), 1);
+	ck_assert_int_eq (tr.span, 18);
+	ck_assert_int_eq (tr.unit_len, 10);
+	ck_assert_str_eq (tr.unit, "ACGTTGCAGG");
+
+	// Overlapped: The unit is shorter than the site
+	// (ACGTTGC x 2 and A), period 7
+	const char *over = "TTTTACGTTGCACGTTGCATTTT";
+
+	ck_assert_int_eq (tandem_unit_copy (over, strlen (over), 4, 8, 1, 0, &tr), 1);
+	ck_assert_int_eq (tr.span, 15);
+	ck_assert_int_eq (tr.unit_len, 7);
+	ck_assert_str_eq (tr.unit, "ACGTTGC");
+}
+END_TEST
+
+START_TEST (test_tandem_unit_copy_mismatches)
+{
+	TandemRepeat tr = {};
+
+	// The copy differs at 1 base, then at 2
+	const char *one = "TTTTACGTTGCAACGTAGCAGGGG";
+	const char *two = "TTTTACGTTGCAACCTAGCAGGGG";
+
+	ck_assert_int_eq (tandem_unit_copy (one, strlen (one), 4, 8, 0, 0, &tr), 0);
+	ck_assert_int_eq (tandem_unit_copy (one, strlen (one), 4, 8, 0, 1, &tr), 1);
+	ck_assert_int_eq (tandem_unit_copy (two, strlen (two), 4, 8, 0, 1, &tr), 0);
+
+	// An unknown base always differs, even with itself
+	const char *unknown = "TTTTACGTNGCAACGTNGCAGGGG";
+
+	ck_assert_int_eq (tandem_unit_copy (unknown, strlen (unknown), 4, 8, 0, 0, &tr), 0);
+	ck_assert_int_eq (tandem_unit_copy (unknown, strlen (unknown), 4, 8, 0, 1, &tr), 1);
+
+	// The fewest mismatches win over the nearest period:
+	// 1 mismatch after it (period 8), none before it
+	// (period 9)
+	const char *best = "ACGTTGCAGACGTTGCAACGTAGCA";
+
+	ck_assert_int_eq (tandem_unit_copy (best, strlen (best), 9, 8, 1, 1, &tr), 1);
+	ck_assert_int_eq (tr.start, 0);
+	ck_assert_int_eq (tr.unit_len, 9);
+	ck_assert_str_eq (tr.unit, "ACGTTGCAG");
+}
+END_TEST
+
+START_TEST (test_tandem_unit_copy_edges)
+{
+	TandemRepeat tr = {};
+
+	// No room for a copy at either side
+	ck_assert_int_eq (tandem_unit_copy ("ACGTTGCA", 8, 0, 8, 3, 0, &tr), 0);
+
+	// The copy at the very edges
+	ck_assert_int_eq (tandem_unit_copy ("ACGTACGT", 8, 0, 4, 0, 0, &tr), 1);
+	ck_assert_int_eq (tandem_unit_copy ("ACGTACGT", 8, 4, 4, 0, 0, &tr), 1);
+
+	// A unit of 1 base: Periods below 1 are skipped
+	ck_assert_int_eq (tandem_unit_copy ("GAC", 3, 1, 1, 3, 0, &tr), 0);
+	ck_assert_int_eq (tandem_unit_copy ("GAAC", 4, 1, 1, 3, 0, &tr), 1);
+	ck_assert_int_eq (tr.unit_len, 1);
+}
+END_TEST
+
 Suite *
 make_tandem_suite (void)
 {
@@ -170,6 +256,9 @@ make_tandem_suite (void)
 	tcase_add_test (tc_core, test_tandem_longest);
 	tcase_add_test (tc_core, test_tandem_edges);
 	tcase_add_test (tc_core, test_tandem_unknown);
+	tcase_add_test (tc_core, test_tandem_unit_copy);
+	tcase_add_test (tc_core, test_tandem_unit_copy_mismatches);
+	tcase_add_test (tc_core, test_tandem_unit_copy_edges);
 	suite_add_tcase (s, tc_core);
 
 	return s;
