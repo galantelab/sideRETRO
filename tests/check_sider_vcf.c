@@ -957,6 +957,107 @@ START_TEST (test_vcf_intron_retention)
 }
 END_TEST
 
+START_TEST (test_vcf_sample_order)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char vcf_file[] = "/tmp/ponga.vcf.XXXXXX";
+	char fasta_file[] = "/tmp/ponga.fa.XXXXXX";
+	char rnames_file[] = "/tmp/ponga.rnames.XXXXXX";
+	sqlite3 *db = NULL;
+	FILE *fp = NULL;
+	char *line = NULL;
+	size_t n = 0;
+	const char *c1 = NULL;
+	const char *c2 = NULL;
+	const char *c3 = NULL;
+	int fd = 0;
+
+	/*
+	* The order of the paths (process-sample) is not the
+	* order of the names: 'ponga2' is the first path, and
+	* 'ponga1' a URL, twice. Their depths tell them apart,
+	* and their reads (q1 to q3) at the read names
+	*/
+	const char sql[] =
+		"BEGIN TRANSACTION;\n"
+		"INSERT INTO source VALUES (1,1,'/data/ponga2.bam');\n"
+		"INSERT INTO source VALUES (2,1,'s3://bucket/ponga1.bam?X-Amz-Signature=1');\n"
+		"INSERT INTO source VALUES (3,1,'/data/zz/ponga1.bam');\n"
+		"INSERT INTO exon VALUES (1,'gene1','chr5',100,200,'+','eg1','ee1');\n"
+		"INSERT INTO alignment VALUES (1,'q1',97,'chr1',50,60,'100M',100,100,'chr5',100,2,1,'*','*');\n"
+		"INSERT INTO cluster VALUES (1,1,'chr1',50,150,'gene1',31);\n"
+		"INSERT INTO alignment VALUES (2,'q2',97,'chr1',60,60,'100M',100,100,'chr5',110,2,2,'*','*');\n"
+		"INSERT INTO alignment VALUES (3,'q3',97,'chr1',70,60,'100M',100,100,'chr5',120,2,3,'*','*');\n"
+		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering VALUES (1,1,2,3,100);\n"
+		"INSERT INTO clustering VALUES (1,1,3,3,100);\n"
+		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
+		"INSERT INTO retrocopy VALUES (1,'chr1',50,150,'gene1',1,100,1,0,1,NULL,0,NULL,0,NULL,0,NULL,0);\n"
+		"INSERT INTO genotype VALUES (1,1,9,0,-0.1,-1.5,-30.0);\n"
+		"INSERT INTO genotype VALUES (2,1,0,8,-30.0,-1.5,-0.1);\n"
+		"INSERT INTO genotype VALUES (3,1,4,4,-30.0,-0.1,-30.0);\n"
+		"COMMIT;";
+
+	fd = xmkstemp (db_file);
+	close (fd);
+	db = db_create (db_file);
+	db_exec (db, sql);
+
+	create_vcf (vcf_file);
+	create_vcf (rnames_file);
+	create_fasta (fasta_file);
+	append_fasta_chr1_chr2 (fasta_file);
+
+	VCFOption opt = {
+		.min_tsd = VCF_DEFAULT_MIN_TSD,
+		.fasta_file = fasta_file,
+		.min_qual = VCF_DEFAULT_MIN_QUAL,
+		.min_mapq = VCF_DEFAULT_MIN_MAPQ,
+		.rnames_file = rnames_file
+	};
+
+	vcf (db, vcf_file, &opt);
+
+	// By name, then by the order at process-sample
+	ck_assert (grep_vcf_header (vcf_file, "\tFORMAT\tponga1\tponga1\tponga2\n"));
+
+	// The genotypes follow the header
+	fp = xfopen (vcf_file, "r");
+	while (getline (&line, &n, fp) != -1)
+		if (strstr (line, "\tRTC000001\t") != NULL)
+			break;
+	xfclose (fp);
+
+	ck_assert (line != NULL && strstr (line, "\tRTC000001\t") != NULL);
+
+	c1 = strstr (line, ":0,8:");
+	c2 = strstr (line, ":4,4:");
+	c3 = strstr (line, ":9,0:");
+
+	ck_assert (c1 != NULL && c2 != NULL && c3 != NULL);
+	ck_assert (c1 < c2 && c2 < c3);
+
+	// The read names follow the header too
+	fp = xfopen (rnames_file, "r");
+	ck_assert (getline (&line, &n, fp) != -1 && line[0] == '#');
+	ck_assert (getline (&line, &n, fp) != -1);
+	ck_assert_str_eq (line, "RTC000001\tponga1\tq2\tdiscordant\n");
+	ck_assert (getline (&line, &n, fp) != -1);
+	ck_assert_str_eq (line, "RTC000001\tponga1\tq3\tdiscordant\n");
+	ck_assert (getline (&line, &n, fp) != -1);
+	ck_assert_str_eq (line, "RTC000001\tponga2\tq1\tdiscordant\n");
+	ck_assert (getline (&line, &n, fp) == -1);
+	xfclose (fp);
+
+	xfree (line);
+	db_close (db);
+	xunlink (db_file);
+	xunlink (vcf_file);
+	xunlink (rnames_file);
+	xunlink (fasta_file);
+}
+END_TEST
+
 START_TEST (test_vcf_target_site)
 {
 	char db_file[] = "/tmp/ponga.db.XXXXXX";
@@ -1638,6 +1739,7 @@ make_vcf_suite (void)
 	tcase_add_test (tc_core, test_vcf_parental_chosen);
 	tcase_add_test (tc_core, test_vcf_primer);
 	tcase_add_test (tc_core, test_vcf_intron_retention);
+	tcase_add_test (tc_core, test_vcf_sample_order);
 	tcase_add_test (tc_core, test_vcf_target_site);
 	tcase_add_test (tc_core, test_vcf_tsite_repeat);
 	tcase_add_test (tc_core, test_vcf_tsd_unit);

@@ -73,7 +73,10 @@ separated by **comma**, as usual for VCF: ``PG``, ``PGALT``,
 | INFO       | The annotation, see :ref:`INFO fields <info_fields>`        |
 +------------+-------------------------------------------------------------+
 | FORMAT     | ``GT:DP2:GL``, followed by one column per sample, see       |
-|            | :ref:`FORMAT fields <format_fields>`                        |
+|            | :ref:`FORMAT fields <format_fields>`. The samples are       |
+|            | sorted by name - the file name, without its directory or    |
+|            | extension - so the same files give the same order, local or |
+|            | remote                                                      |
 +------------+-------------------------------------------------------------+
 
 .. note::

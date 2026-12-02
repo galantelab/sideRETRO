@@ -240,6 +240,25 @@ vcf_header_free (VCFHeader *h)
 	xfree (h);
 }
 
+/*
+ * The samples by their names, then by their order at
+ * process-sample: Not by their paths, which differ for
+ * the same samples read from another place - as a URL
+ */
+static int
+vcf_header_cmp (const void *p1, const void *p2)
+{
+	const VCFHeader *h1 = * (VCFHeader * const *) p1;
+	const VCFHeader *h2 = * (VCFHeader * const *) p2;
+	int cmp = 0;
+
+	cmp = strcmp (h1->name, h2->name);
+	if (cmp != 0)
+		return cmp;
+
+	return (h1->id > h2->id) - (h1->id < h2->id);
+}
+
 static List *
 vcf_get_header_line (sqlite3 *db)
 {
@@ -247,17 +266,20 @@ vcf_get_header_line (sqlite3 *db)
 
 	sqlite3_stmt *stmt = NULL;
 	VCFHeader *h = NULL;
+	Array *headers = NULL;
 	List *hl = NULL;
 
 	int id = 0;
 	const char *path = NULL;
 	char *basename = NULL;
+	int i = 0;
 
 	const char sql[] =
 		"SELECT id, path\n"
 		"FROM source\n"
 		"ORDER BY id ASC";
 
+	headers = array_new (NULL);
 	hl = list_new ((DestroyNotify) vcf_header_free);
 
 	log_debug ("Query schema:\n%s", sql);
@@ -271,10 +293,17 @@ vcf_get_header_line (sqlite3 *db)
 			basename = path_sample_name (path, 1);
 
 			h = vcf_header_new (id, basename);
-			list_append (hl, h);
+			array_add (headers, h);
 		}
 
 	db_finalize (stmt);
+
+	array_sort (headers, vcf_header_cmp);
+
+	for (i = 0; i < array_len (headers); i++)
+		list_append (hl, array_get (headers, i));
+
+	array_free (headers, 1);
 	return hl;
 }
 
@@ -1308,6 +1337,42 @@ vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
 	return tr->span > 0;
 }
 
+/*
+ * The rank of each sample at the VCF header ('hl'), for
+ * the read names to follow it
+ */
+static void
+vcf_rank_samples (sqlite3 *db, const List *hl)
+{
+	log_trace ("Inside %s", __func__);
+
+	sqlite3_stmt *stmt = NULL;
+	const VCFHeader *h = NULL;
+	const ListElmt *cur = NULL;
+	int rank = 0;
+
+	db_exec (db,
+			"DROP TABLE IF EXISTS temp.sample_rank;\n"
+			"CREATE TEMP TABLE sample_rank (\n"
+			"	source_id INTEGER PRIMARY KEY,\n"
+			"	rank INTEGER NOT NULL)");
+
+	stmt = db_prepare (db, "INSERT INTO temp.sample_rank VALUES (?1,?2)");
+
+	for (cur = list_head (hl); cur != NULL; cur = list_next (cur))
+		{
+			h = list_data (cur);
+
+			db_reset (stmt);
+			db_clear_bindings (stmt);
+			db_bind_int (stmt, 1, h->id);
+			db_bind_int (stmt, 2, rank++);
+			db_step (stmt);
+		}
+
+	db_finalize (stmt);
+}
+
 static sqlite3_stmt *
 prepare_rnames_query_stmt (sqlite3 *db)
 {
@@ -1338,9 +1403,11 @@ prepare_rnames_query_stmt (sqlite3 *db)
 		"	)\n"
 		"SELECT r.source_id, r.qname, COALESCE(o.role, 0)\n"
 		"FROM read AS r\n"
+		"INNER JOIN temp.sample_rank AS k\n"
+		"	USING (source_id)\n"
 		"LEFT JOIN role AS o\n"
 		"	USING (source_id, qname)\n"
-		"ORDER BY r.source_id ASC, r.qname ASC";
+		"ORDER BY k.rank ASC, r.qname ASC";
 
 	log_debug ("Query schema:\n%s", sql);
 	return db_prepare (db, sql);
@@ -1606,7 +1673,9 @@ vcf_print_body (sqlite3 *db, const List *hl, Hash *fidx, FILE *fp,
 	// Prepare genotype query
 	genotype_stmt = prepare_genotype_query_stmt (db);
 
-	// Prepare read names query
+	// Prepare read names query, in the order of the
+	// samples at the header
+	vcf_rank_samples (db, hl);
 	rnames_stmt = prepare_rnames_query_stmt (db);
 
 	// Prepare exon-exon junctions query
