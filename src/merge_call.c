@@ -132,17 +132,60 @@ query_count (sqlite3 *db, const char *sql)
 	return n;
 }
 
+/*
+ * A sample at the summary: Its retrocopies with
+ * alternate reads
+ */
+struct _SampleCount
+{
+	int   id;
+	char *name;
+	long  n;
+};
+
+typedef struct _SampleCount SampleCount;
+
+static void
+sample_count_free (SampleCount *sc)
+{
+	if (sc == NULL)
+		return; // LCOV_EXCL_LINE: static: never NULL
+
+	xfree (sc->name);
+	xfree (sc);
+}
+
+/*
+ * The samples by their names, then by their order at
+ * process-sample - as at the VCF header of make-vcf
+ */
+static int
+sample_count_cmp (const void *p1, const void *p2)
+{
+	const SampleCount *s1 = * (SampleCount * const *) p1;
+	const SampleCount *s2 = * (SampleCount * const *) p2;
+	int cmp = 0;
+
+	cmp = strcmp (s1->name, s2->name);
+	if (cmp != 0)
+		return cmp;
+
+	return (s1->id > s2->id) - (s1->id < s2->id);
+}
+
 static void
 print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 		int num_clusters, time_t start)
 {
 	Summary *s = NULL;
 	sqlite3_stmt *stmt = NULL;
-	char *name = NULL;
+	Array *samples = NULL;
+	SampleCount *sc = NULL;
 	char b1[SUMMARY_NUM_LEN] = {};
 	char b2[SUMMARY_NUM_LEN] = {};
 	long n = 0;
 	long total = 0;
+	int i = 0;
 
 	s = summary_new ("merge-call summary", start);
 
@@ -195,8 +238,10 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 	// Retrocopies with reads supporting the insertion by sample
 	summary_section (s, "Retrocopies by sample (with alternate reads)");
 
+	samples = array_new ((DestroyNotify) sample_count_free);
+
 	stmt = db_prepare (db,
-			"SELECT s.path, COUNT(g.retrocopy_id)\n"
+			"SELECT s.id, s.path, COUNT(g.retrocopy_id)\n"
 			"FROM source AS s\n"
 			"LEFT JOIN genotype AS g\n"
 			"	ON g.source_id = s.id AND g.alternate_depth > 0\n"
@@ -205,13 +250,26 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 
 	while (db_step (stmt) == SQLITE_ROW)
 		{
-			name = path_sample_name (db_column_text (stmt, 0), 1);
-			summary_line (s, name, "%s",
-					summary_count (db_column_int64 (stmt, 1), b1));
-			xfree (name);
+			sc = xcalloc (1, sizeof (SampleCount));
+
+			sc->id = db_column_int (stmt, 0);
+			sc->name = path_sample_name (db_column_text (stmt, 1), 1);
+			sc->n = db_column_int64 (stmt, 2);
+
+			array_add (samples, sc);
 		}
 
 	db_finalize (stmt);
+
+	array_sort (samples, sample_count_cmp);
+
+	for (i = 0; i < array_len (samples); i++)
+		{
+			sc = array_get (samples, i);
+			summary_line (s, sc->name, "%s", summary_count (sc->n, b1));
+		}
+
+	array_free (samples, 1);
 
 	summary_section (s, "Output");
 	summary_line (s, "Database", "%s", db_file);

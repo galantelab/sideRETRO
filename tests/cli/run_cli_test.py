@@ -433,6 +433,21 @@ def cases(t, sim):
     t.run('mc: run with BED blacklist, two databases',
           mc + ['-o', P('mc2'), '-B', P('black.bed')] + db + [P('ps2/out.db')],
           expect=['Databases                2'])
+    # The samples by name, not by path nor by database:
+    # 'ponga2' comes first at both. Two 'ponga1', from
+    # other directories, keep their order
+    for d in ('a', 'b', 'c'):
+        os.makedirs(P('order/' + d), exist_ok=True)
+    shutil.copy(P('sim.sam'), P('order/a/ponga2.sam'))
+    shutil.copy(P('sim.sam'), P('order/b/ponga1.sam'))
+    shutil.copy(P('sim.sam'), P('order/c/ponga1.sam'))
+    t.run('mc: samples sorted by name at the summary',
+          mc + ['-o', P('mc_order')] + ref
+          + [db_with_source(P('ps/sim.db'), P('order_a.db'), P('order/a/ponga2.sam')),
+             db_with_source(P('ps/sim.db'), P('order_c.db'), P('order/c/ponga1.sam')),
+             db_with_source(P('ps/sim.db'), P('order_b.db'), P('order/b/ponga1.sam'))],
+          expect=['   ponga1                   1\n   ponga1                   1\n'
+                  '   ponga2                   1\n'])
     shutil.copy(P('ps/sim.db'), P('inplace.db'))
     with open(P('dbs.txt'), 'w') as fp:
         fp.write(P('inplace.db') + '\n')
