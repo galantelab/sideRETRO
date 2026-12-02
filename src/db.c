@@ -556,7 +556,7 @@ db_create_tables (sqlite3 *db)
 		"	ho_alt_likelihood REAL NOT NULL,\n"
 		"	FOREIGN KEY (source_id) REFERENCES source(id),\n"
 		"	FOREIGN KEY (retrocopy_id) REFERENCES retrocopy(id),\n"
-		"	PRIMARY KEY (source_id, retrocopy_id));\n"
+		"	PRIMARY KEY (retrocopy_id, source_id));\n"
 		"\n"
 		"DROP TABLE IF EXISTS intron_retention;\n"
 		"CREATE TABLE intron_retention (\n"
