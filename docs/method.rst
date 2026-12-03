@@ -668,7 +668,10 @@ matches). The copy is searched at two places:
 Such a repeat is reported at ``TSITETR`` too, as the unit (from the
 first copy, as long as the period) and the span of both copies
 (``GGCCCGCGCCCCCCAGCCCCCGCCCA:51``). Units of up to 6 bases are left to
-the search above.
+the search above, and the copy is searched only when that search found
+nothing: A duplication within a microsatellite has always a copy beside
+it, but the short unit tells more - and a run of A or T keeps the
+duplication as a hallmark.
 
 .. _method_polya:
 

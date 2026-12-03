@@ -1319,12 +1319,13 @@ START_TEST (test_vcf_tsd_unit)
 	populate_db (db);
 
 	/*
-	* chrY (700 bases) with target sites (1-based) of 12
+	* chrY (760 bases) with target sites (1-based) of 12
 	* bases, as units of a longer repeat or not:
 	* - 301-312, with a copy at 314-325 (period 13);
 	* - 401-412, with a copy at 413-424 of 2 mismatches;
 	* - 461-472, with a copy at 449-460 of 1 mismatch;
 	* - 541-552 (CGGCGAGCTTTA), without a copy;
+	* - 673-684, at the end of a run of T (665-684);
 	* and 621-626, of 6 bases, with a copy at 627-632
 	*/
 	fd = xmkstemp (fasta_file);
@@ -1342,7 +1343,8 @@ START_TEST (test_vcf_tsd_unit)
 		"AACTGATAAATGAGCCCTTTATGACACGGGCATATGACTGGTTTACGATAGTATGTCCAA\n"
 		"CGGCGAGCTTTACATTTGCTGTGAGAGGTACAGGGATTAGTGAGAAGCCGTGCGTATCAA\n"
 		"TTCGTACCTTGGGGGTCGTTTCGCCTTCGCCTCCACGAGCGGCATTTCTGGATGGCCAGC\n"
-		"TTTTGACATTTAATTTCACCCATAAACCAGCGTAAAGCTG\n"
+		"GACATTTTTTTTTTTTTTTTTTTTCACCCATAAACCAGCGTAAAGCTGCGATCCAGGTAC\n"
+		"GTCAGAGCCTAGCAACGGTAGACTGCATCCGAGTCAGATC\n"
 		);
 	xfclose (fp);
 
@@ -1394,7 +1396,11 @@ START_TEST (test_vcf_tsd_unit)
 		{552, 541, "NULL", "'GATTACAGATTACACGGCGAGCTTT'",
 			";TSITETR=CGGCGAGCTTT:23", 0},
 		// A short unit is not taken: Just 2 copies
-		{626, 621, "NULL", "NULL", NULL, 1}
+		{626, 621, "NULL", "NULL", NULL, 1},
+		// A run of T, with a copy at the clip after the
+		// site: The short unit is kept, and so the TSD as
+		// a hallmark
+		{684, 673, "'TTTTTTTTTTTTTGATTACA'", "NULL", ";TSITETR=T:20", 1}
 	};
 
 	char sql[256] = {};

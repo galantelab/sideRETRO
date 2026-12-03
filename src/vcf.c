@@ -421,7 +421,7 @@ vcf_print_header (const List *hl, Hash *contig_len,
 		" The insertion was merged from the retrocopies at its two flanks (merge-call --max-tsd-del)\">\n"
 		"##INFO=<ID=TSITETR,Number=1,Type=String,Description=\"Tandem repeat at the target site, as UNIT:SPAN:"
 		" A unit of 1 to 6 bases repeated at least 3 times, side by side, along at least 10 bases of the"
-		" reference, touching the breakpoints or the bases between them; or the target site duplication of"
+		" reference, touching the breakpoints or the bases between them; or else the target site duplication of"
 		" at least %d bases as one unit of a longer repeat, with a copy beside it (period within %d bases"
 		" of its length, one mismatch per %d bases) at the reference or at the clipped sequences. The"
 		" breakpoints may slide along it, so TSITE and TSDLEN are unreliable\">\n"
@@ -1287,8 +1287,9 @@ vcf_tsd_unit (const VCFBody *b, const char *seq, long len, long offset,
 
 /*
  * The longest tandem repeat at the target site of 'b',
- * if any: A short unit repeated at the reference, or the
- * target site duplication as one unit of a longer repeat.
+ * if any: A short unit repeated at the reference, or else
+ * the target site duplication as one unit of a longer
+ * repeat.
  * Return 1 and fill 'tr', or 0
  */
 static int
@@ -1323,14 +1324,20 @@ vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
 					&& cur.span > tr->span)
 				*tr = cur;
 
-			// A duplication: Both breakpoints, at one site
+			/*
+			* A duplication: Both breakpoints, at one site. Only
+			* when there is no short unit - a duplication within
+			* a microsatellite has always a copy beside it, and
+			* the short unit tells more: A run of A or T keeps
+			* the TSD as a hallmark
+			*/
 			k = site[i][1] - site[i][0] + 1;
-			if (n == 1 && b->breakpoint_left_sr > 0 && b->breakpoint_right_sr > 0
+			if (tr->span == 0 && n == 1
+					&& b->breakpoint_left_sr > 0 && b->breakpoint_right_sr > 0
 					&& b->breakpoint_left >= b->breakpoint_right
 					&& k >= VCF_TSD_UNIT_MIN
 					&& vcf_tsd_unit (b, seq, end - start + 1, site[i][0] - start,
-						k, &cur)
-					&& cur.span > tr->span)
+						k, &cur))
 				*tr = cur;
 		}
 
