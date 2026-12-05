@@ -59,7 +59,7 @@ struct _MakeVcf
 
 	// Filter
 	long         near_gene_dist;
-	float        orientation_error;
+	double       orientation_error;
 	double       min_qual;
 	int          min_mapq;
 	int          min_sr;

@@ -34,8 +34,9 @@
 #define DEFAULT_INTERVAL_OVERLAP_FRAC  0.0
 
 /*
- * The fractions come as float: 0.1f is 0.100000001, and
- * 10% of 10 bases would need 2 bases without a slack
+ * A decimal fraction is not exact as double: 0.07 * 100 is
+ * 7.000000000000001, and 7% of 100 bases would need 8
+ * bases without a slack
  */
 #define FRAC_EPSILON 1e-6
 
@@ -343,8 +344,8 @@ lookup (BiTreeNode *node, long low, long high, double node_overlap_frac,
 }
 
 int
-ibitree_lookup (IBiTree *tree, long low, long high, float node_overlap_frac,
-		float interval_overlap_frac, int either, IBiTreeLookupFunc func, void *user_data)
+ibitree_lookup (IBiTree *tree, long low, long high, double node_overlap_frac,
+		double interval_overlap_frac, int either, IBiTreeLookupFunc func, void *user_data)
 {
 	assert (tree != NULL && high >= low && func != NULL);
 

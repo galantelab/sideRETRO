@@ -53,8 +53,8 @@ typedef struct _IBiTreeLookupData IBiTreeLookupData;
 
 typedef void (*IBiTreeLookupFunc) (IBiTreeLookupData *ldata, void *user_data);
 
-int ibitree_lookup (IBiTree *tree, long low, long high, float node_overlap_frac,
-		float interval_overlap_frac, int either, IBiTreeLookupFunc func, void *user_data);
+int ibitree_lookup (IBiTree *tree, long low, long high, double node_overlap_frac,
+		double interval_overlap_frac, int either, IBiTreeLookupFunc func, void *user_data);
 
 #define ibitree_size(tree) (bitree_size ((tree)))
 

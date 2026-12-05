@@ -54,12 +54,12 @@ void exon_tree_index_dump (ExonTree *exon_tree, const char *annotation_file,
 		const GffFilter *filter, const char *gene_name_key, const char *exon_id_key);
 
 int exon_tree_lookup_dump (ExonTree *exon_tree, const char *chr,
-		long low, long high, float exon_overlap_frac,
-		float alignment_overlap_frac, int either,
+		long low, long high, double exon_overlap_frac,
+		double alignment_overlap_frac, int either,
 		long alignment_id);
 
 int exon_tree_lookup (ExonTree *exon_tree, const char *chr,
-		long low, long high, float exon_overlap_frac,
-		float alignment_overlap_frac, int either);
+		long low, long high, double exon_overlap_frac,
+		double alignment_overlap_frac, int either);
 
 #endif /* exon.h */

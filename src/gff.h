@@ -55,7 +55,7 @@ struct _GffEntry
 	char         *feature;
 	size_t        start;
 	size_t        end;
-	float         score;
+	double        score;
 	char          strand;
 	short int     frame;
 	size_t        attributes_size;

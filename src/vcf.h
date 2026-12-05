@@ -24,7 +24,7 @@
 struct _VCFOption
 {
 	long        near_gene_dist;
-	float       orientation_error;
+	double      orientation_error;
 	const char *fasta_file;
 
 	// Read names and predicted insertions files

@@ -270,8 +270,8 @@ dump_if_overlaps_exon (IBiTreeLookupData *ldata,
 
 int
 exon_tree_lookup_dump (ExonTree *exon_tree, const char *chr,
-		long low, long high, float exon_overlap_frac,
-		float alignment_overlap_frac, int either,
+		long low, long high, double exon_overlap_frac,
+		double alignment_overlap_frac, int either,
 		long alignment_id)
 {
 	assert (exon_tree != NULL && chr != NULL);
@@ -302,8 +302,8 @@ count_if_overlaps_exon (IBiTreeLookupData *ldata,
 
 int
 exon_tree_lookup (ExonTree *exon_tree, const char *chr,
-		long low, long high, float exon_overlap_frac,
-		float alignment_overlap_frac, int either)
+		long low, long high, double exon_overlap_frac,
+		double alignment_overlap_frac, int either)
 {
 	assert (exon_tree != NULL && chr != NULL);
 

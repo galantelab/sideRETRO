@@ -187,6 +187,7 @@ START_TEST (test_ibitree_lookup_frac_boundary)
 {
 	ibitree_insert (tree, 1, 4, xstrdup ("1-4"));
 	ibitree_insert (tree, 101, 110, xstrdup ("101-110"));
+	ibitree_insert (tree, 201, 300, xstrdup ("201-300"));
 
 	// 2 bases of 4: Below 60%, but at 50%
 	ck_assert_int_eq (ibitree_lookup (tree, 3, 6, 0.6, -1, 0, catcher, list), 0);
@@ -195,9 +196,14 @@ START_TEST (test_ibitree_lookup_frac_boundary)
 	// Side by side: No overlap
 	ck_assert_int_eq (ibitree_lookup (tree, 5, 8, -1, -1, 0, catcher, list), 0);
 
-	// 1 base of 10 is 10%, even if 0.1 is a bit more as float
+	// 1 base of 10 is 10%
 	ck_assert_int_eq (ibitree_lookup (tree, 110, 130, 0.1, -1, 0, catcher, list), 1);
 	ck_assert_int_eq (ibitree_lookup (tree, 110, 130, 0.2, -1, 0, catcher, list), 0);
+
+	// 7 bases of 100 is 7%, even if 0.07 * 100 is a bit more
+	// than 7 as double
+	ck_assert_int_eq (ibitree_lookup (tree, 294, 400, 0.07, -1, 0, catcher, list), 1);
+	ck_assert_int_eq (ibitree_lookup (tree, 294, 400, 0.08, -1, 0, catcher, list), 0);
 }
 END_TEST
 

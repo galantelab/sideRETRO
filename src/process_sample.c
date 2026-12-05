@@ -93,7 +93,7 @@ struct _ProcessSample
 	int          cache_size;
 
 	// Read Quality
-	float        max_base_freq;
+	double       max_base_freq;
 	int          phred_quality;
 	int          deduplicate;
 
@@ -101,9 +101,9 @@ struct _ProcessSample
 	int          threads;
 	int          sorted;
 	int          max_distance;
-	float        exon_frac;
+	double       exon_frac;
 	int          exon_frac_set;
-	float        alignment_frac;
+	double       alignment_frac;
 	int          alignment_frac_set;
 	int          reciprocal;
 	int          either;

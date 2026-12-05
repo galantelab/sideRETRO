@@ -41,10 +41,10 @@ struct _AbnormalFilter
 	int            phred_quality;
 	int            queryname_sorted;
 	int            max_distance;
-	float          max_base_freq;
+	double         max_base_freq;
 	int            either;
-	float          exon_frac;
-	float          alignment_frac;
+	double         exon_frac;
+	double         alignment_frac;
 	int            hts_threads;
 	AbnormalStat  *stat;
 	const char    *cram_reference;
@@ -149,7 +149,7 @@ abnormal_filter_destroy (AbnormalFilter *argf)
 }
 
 static int
-is_base_overly_freq (const bam1_t *align, float freq)
+is_base_overly_freq (const bam1_t *align, double freq)
 {
 	uint8_t *seq = NULL;
 	int bases[5] = {};
@@ -161,7 +161,7 @@ is_base_overly_freq (const bam1_t *align, float freq)
 		bases[seq_nt16_int[bam_seqi (seq, i)]]++;
 
 	for (i = 0; i < 5; i++)
-		if (((float) bases[i] / align->core.l_qseq) > freq)
+		if (((double) bases[i] / align->core.l_qseq) > freq)
 			return 1;
 
 	return 0;
@@ -169,7 +169,7 @@ is_base_overly_freq (const bam1_t *align, float freq)
 
 int
 abnormal_quality_control (const bam1_t *align, int phred_quality,
-		float max_base_freq)
+		double max_base_freq)
 {
 	/*
 	* abnormal alignment must be:
@@ -190,7 +190,7 @@ abnormal_quality_control (const bam1_t *align, int phred_quality,
 
 static inline int
 abnormal_classifier (const bam1_t *align, int max_distance,
-		int phred_quality, float max_base_freq,
+		int phred_quality, double max_base_freq,
 		AbnormalType *type)
 {
 	if (!abnormal_quality_control (align, phred_quality, max_base_freq))
@@ -801,7 +801,7 @@ abnormal_filter (AbnormalArg *arg)
 			"%li (%.2f%%) overlap exons. Stored %li: The fragments with "
 			"an alignment overlapping an exon",
 			argf.abnormal_acm, argf.alignment_acm, argf.sam_file, argf.exonic_acm,
-			(float) (argf.exonic_acm * 100) / argf.abnormal_acm,
+			(double) (argf.exonic_acm * 100) / argf.abnormal_acm,
 			argf.stored_acm);
 	else
 		log_warn ("No abnormal alignment found out of %li in '%s'",

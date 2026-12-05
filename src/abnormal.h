@@ -60,10 +60,10 @@ struct _AbnormalArg
 	int            phred_quality;
 	int            queryname_sorted;
 	int            max_distance;
-	float          max_base_freq;
+	double         max_base_freq;
 	int            either;
-	float          exon_frac;
-	float          alignment_frac;
+	double         exon_frac;
+	double         alignment_frac;
 	int            hts_threads;
 	AbnormalStat  *stat;
 	const char    *cram_reference;
@@ -82,6 +82,6 @@ void abnormal_filter (AbnormalArg *arg);
 #define ABNORMAL_DEFAULT_MAX_BASE_FREQ 0.75
 
 int abnormal_quality_control (const bam1_t *align, int phred_quality,
-		float max_base_freq);
+		double max_base_freq);
 
 #endif /* abnormal.h */
