@@ -16,6 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <check.h>
 #include "check_sider.h"
@@ -395,6 +396,149 @@ START_TEST (test_hash_many_insertions)
 }
 END_TEST
 
+START_TEST (test_hash_reinsert_same)
+{
+	char *key = xstrdup ("Thiago");
+	int rc = 0;
+
+	// The same key given back must not be freed
+	rc = hash_insert (hash, key, "eu");
+	ck_assert_int_eq (rc, 1);
+
+	rc = hash_insert (hash, key, "tu");
+	ck_assert_int_eq (rc, 0);
+
+	ck_assert_int_eq (hash_size (hash), 1);
+	ck_assert_str_eq (hash_lookup (hash, "Thiago"), "tu");
+}
+END_TEST
+
+START_TEST (test_hash_contains_null_value)
+{
+	hash_insert (hash, xstrdup ("Thiago"), NULL);
+
+	ck_assert (hash_contains (hash, "Thiago"));
+	ck_assert (!hash_contains (hash, "Fernanda"));
+}
+END_TEST
+
+static uint32_t
+same_hash (const void *key)
+{
+	return 42;
+}
+
+START_TEST (test_hash_collision)
+{
+	Hash *h = NULL;
+	char key[32] = {};
+	int i = 0;
+
+	// All keys at one bucket, which cannot be split: It grows
+	h = hash_new_full (same_hash, str_equal, xfree, NULL);
+
+	for (i = 0; i < 100; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert_int_eq (hash_insert (h, xstrdup (key), NULL), 1);
+		}
+
+	ck_assert_int_eq (hash_size (h), 100);
+
+	for (i = 0; i < 100; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert (hash_contains (h, key));
+		}
+
+	for (i = 0; i < 100; i += 2)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert_int_eq (hash_remove (h, key), 1);
+		}
+
+	ck_assert_int_eq (hash_size (h), 50);
+
+	for (i = 0; i < 100; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert_int_eq (hash_contains (h, key), i % 2);
+		}
+
+	hash_free (h);
+}
+END_TEST
+
+START_TEST (test_hash_remove_all)
+{
+	char key[32] = {};
+	int size = 1e4;
+	int i = 0;
+
+	// The buckets merge and the directory shrinks
+	for (i = 0; i < size; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			hash_insert (hash, xstrdup (key), NULL);
+		}
+
+	for (i = 0; i < size; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert_int_eq (hash_remove (hash, key), 1);
+		}
+
+	ck_assert_int_eq (hash_size (hash), 0);
+
+	for (i = 0; i < size; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			ck_assert (!hash_contains (hash, key));
+		}
+
+	// And it can grow again
+	for (i = 0; i < size; i++)
+		{
+			snprintf (key, sizeof (key), "ponga%d", i);
+			hash_insert (hash, xstrdup (key), NULL);
+		}
+
+	ck_assert_int_eq (hash_size (hash), size);
+}
+END_TEST
+
+static void
+count_pairs (void *key, void *value, void *user_data)
+{
+	HashIter iter = {};
+	Hash *h = value;
+	int *n = user_data;
+
+	hash_iter_init (&iter, h);
+
+	while (hash_iter_next (&iter, NULL, NULL))
+		(*n)++;
+}
+
+START_TEST (test_hash_nested_iter)
+{
+	char *key = NULL;
+	int size = 1000;
+	int n = 0;
+	int i = 0;
+
+	// An iteration inside another one
+	for (i = 0; i < size; i++)
+		{
+			xasprintf (&key, "ponga%d", i);
+			hash_insert (hash, key, hash);
+		}
+
+	hash_foreach (hash, count_pairs, &n);
+	ck_assert_int_eq (n, size * size);
+}
+END_TEST
+
 Suite *
 make_hash_suite (void)
 {
@@ -417,6 +561,10 @@ make_hash_suite (void)
 	tcase_add_test (tc_core, test_hash_int);
 	tcase_add_test (tc_core, test_hash_direct);
 	tcase_add_test (tc_core, test_hash_many_insertions);
+	tcase_add_test (tc_core, test_hash_reinsert_same);
+	tcase_add_test (tc_core, test_hash_contains_null_value);
+	tcase_add_test (tc_core, test_hash_collision);
+	tcase_add_test (tc_core, test_hash_remove_all);
 	suite_add_tcase (s, tc_core);
 
 	/* Misc test case */
@@ -425,6 +573,7 @@ make_hash_suite (void)
 
 	tcase_add_test (tc_misc, test_hash_foreach);
 	tcase_add_test (tc_misc, test_hash_iter);
+	tcase_add_test (tc_misc, test_hash_nested_iter);
 	tcase_add_test (tc_misc, test_hash_get_keys_as_list);
 	tcase_add_test (tc_misc, test_hash_get_values_as_list);
 	tcase_add_test (tc_misc, test_hash_get_keys_as_array);

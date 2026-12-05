@@ -21,17 +21,21 @@
 #include "wrapper.h"
 #include "hash.h"
 
-#define GLOBAL_DEPTH 3
-#define LOCAL_DEPTH  3
-#define BUCKET_SIZE  20
+/*
+ * Extendible hashing: The directory has 2^global_depth
+ * slots, indexed by the low bits of the hash. A bucket of
+ * local depth d owns every slot whose low d bits are its
+ * pattern, so it appears 2^(global_depth - d) times. Its
+ * canonical slot is the lowest one - the pattern itself,
+ * the only slot below 2^d -, and walking the canonical
+ * slots visits each bucket once
+ */
+#define GLOBAL_DEPTH     3
+#define MAX_GLOBAL_DEPTH 24
+#define BUCKET_SIZE      20
+#define MERGE_SIZE       (BUCKET_SIZE / 2)
 
-enum _HashColor
-{
-	HASH_BUCKET_WHITE,
-	HASH_BUCKET_BLACK
-};
-
-typedef enum _HashColor HashColor;
+#define BIT(n) ((size_t) 1 << (n))
 
 struct _Record
 {
@@ -44,10 +48,10 @@ typedef struct _Record Record;
 
 struct _Bucket
 {
-	size_t     depth;
-	size_t     size;
-	HashColor  color;
-	Record    *records;
+	uint32_t  depth;
+	uint32_t  size;
+	uint32_t  capacity;
+	Record    records[];
 };
 
 typedef struct _Bucket Bucket;
@@ -62,8 +66,13 @@ struct _Hash
 	DestroyNotify   destroy_key_fun;
 	DestroyNotify   destroy_value_fun;
 
+	// 2^global_depth slots
 	size_t          global_depth;
 	size_t          buckets;
+
+	// Buckets whose depth is the global depth
+	size_t          full_depth;
+
 	Bucket        **directory;
 };
 
@@ -77,75 +86,67 @@ struct _RealIter
 
 typedef struct _RealIter RealIter;
 
+/*
+ * MurmurHash3 finalizer: Every bit of the input changes
+ * every bit of the output
+ */
+static inline uint32_t
+fmix32 (uint32_t h)
+{
+	h ^= h >> 16;
+	h *= 0x85ebca6b;
+	h ^= h >> 13;
+	h *= 0xc2b2ae35;
+	h ^= h >> 16;
+	return h;
+}
+
 uint32_t
 str_hash (const void *key)
 {
 	/*
 	* copyright (c) 2014 joseph werle <joseph.werle@gmail.com>
 	*/
-	uint32_t len = strlen ((char *) key);
-	uint32_t seed = 0;
-	uint32_t c1 = 0xcc9e2d51;
-	uint32_t c2 = 0x1b873593;
-	uint32_t r1 = 15;
-	uint32_t r2 = 13;
-	uint32_t m = 5;
-	uint32_t n = 0xe6546b64;
+	const uint8_t *data = (const uint8_t *) key;
+	const uint8_t *tail = NULL;
+	const uint32_t c1 = 0xcc9e2d51;
+	const uint32_t c2 = 0x1b873593;
+	size_t len = strlen ((const char *) key);
+	size_t nblocks = len / 4;
 	uint32_t h = 0;
 	uint32_t k = 0;
-	uint8_t *d = (uint8_t *) key; // 32 bit extract from `key'
-	const uint32_t *chunks = NULL;
-	const uint8_t *tail = NULL; // tail - last 8 bytes
-	int i = 0;
-	int l = len / 4; // chunk length
+	size_t i = 0;
 
-	h = seed;
-
-	chunks = (const uint32_t *) (d + l * 4); // body
-	tail = (const uint8_t *) (d + l * 4); // last 8 byte chunk of `key'
-
-	// for each 4 byte chunk of `key'
-	for (i = -l; i != 0; ++i)
+	// Each 4 bytes block, copied to avoid unaligned reads
+	for (; i < nblocks; i++)
 		{
-			// next 4 byte chunk of `key'
-			k = chunks[i];
-
-			// encode next 4 byte chunk of `key'
+			memcpy (&k, data + i * 4, sizeof (k));
 			k *= c1;
-			k = (k << r1) | (k >> (32 - r1));
+			k = (k << 15) | (k >> 17);
 			k *= c2;
-
-			// append to hash
 			h ^= k;
-			h = (h << r2) | (h >> (32 - r2));
-			h = h * m + n;
+			h = (h << 13) | (h >> 19);
+			h = h * 5 + 0xe6546b64;
 		}
 
+	// The remainder
+	tail = data + nblocks * 4;
 	k = 0;
 
-	// remainder
 	switch (len & 3)
-		{ // `len % 4'
-		case 3: k ^= (tail[2] << 16);
-		case 2: k ^= (tail[1] << 8);
-
+		{
+		case 3: k ^= (uint32_t) tail[2] << 16; /* fall through */
+		case 2: k ^= (uint32_t) tail[1] << 8;  /* fall through */
 		case 1:
 			k ^= tail[0];
 			k *= c1;
-			k = (k << r1) | (k >> (32 - r1));
+			k = (k << 15) | (k >> 17);
 			k *= c2;
 			h ^= k;
 		}
 
-	h ^= len;
-
-	h ^= (h >> 16);
-	h *= 0x85ebca6b;
-	h ^= (h >> 13);
-	h *= 0xc2b2ae35;
-	h ^= (h >> 16);
-
-	return h;
+	h ^= (uint32_t) len;
+	return fmix32 (h);
 }
 
 int
@@ -157,7 +158,7 @@ str_equal (const void *key1, const void *key2)
 uint32_t
 int_hash (const void *key)
 {
-	return * (const int *) key;
+	return (uint32_t) * (const int *) key;
 }
 
 int
@@ -169,7 +170,9 @@ int_equal (const void *key1, const void *key2)
 uint32_t
 direct_hash (const void *key)
 {
-	return (uint32_t) (unsigned long) key;
+	// Fold the high half of a 64-bit pointer
+	uint64_t p = (uint64_t) (uintptr_t) key;
+	return (uint32_t) (p ^ (p >> 32));
 }
 
 int
@@ -188,16 +191,14 @@ hash_record_destroy (Hash *hash, Record *record)
 }
 
 static Bucket *
-hash_bucket_new (void)
+hash_bucket_new (uint32_t depth, uint32_t capacity)
 {
 	Bucket *bucket = NULL;
-	size_t depth = LOCAL_DEPTH;
-	size_t size = BUCKET_SIZE + 1;
 
-	bucket = xcalloc (1, sizeof (Bucket));
-	bucket->records = xcalloc (size, sizeof (Record));
+	// The records come in the same allocation
+	bucket = xcalloc (1, sizeof (Bucket) + capacity * sizeof (Record));
 	bucket->depth = depth;
-	bucket->color = HASH_BUCKET_WHITE;
+	bucket->capacity = capacity;
 
 	return bucket;
 }
@@ -205,20 +206,30 @@ hash_bucket_new (void)
 static void
 hash_bucket_free (Hash *hash, Bucket *bucket)
 {
-	Record *records = bucket->records;
-	size_t i = 0;
+	uint32_t i = 0;
 
 	for (; i < bucket->size; i++)
-		hash_record_destroy (hash, &records[i]);
+		hash_record_destroy (hash, &bucket->records[i]);
 
-	xfree (records);
 	xfree (bucket);
 }
 
 static inline int
-hash_bucket_is_full (Bucket *bucket)
+hash_is_canonical (size_t slot, const Bucket *bucket)
 {
-	return bucket->size > BUCKET_SIZE;
+	return slot < BIT (bucket->depth);
+}
+
+// Point every slot of the pattern at 'bucket'
+static inline void
+hash_directory_set (Hash *hash, uint32_t pattern, uint32_t depth,
+		Bucket *bucket)
+{
+	size_t step = BIT (depth);
+	size_t i = pattern & (step - 1);
+
+	for (; i < hash->buckets; i += step)
+		hash->directory[i] = bucket;
 }
 
 Hash *
@@ -228,17 +239,18 @@ hash_new_full (HashFunc hash_fun, EqualFun match_fun,
 	assert (hash_fun != NULL && match_fun != NULL);
 
 	Hash *hash = NULL;
-	size_t buckets = 1 << GLOBAL_DEPTH;
+	size_t buckets = BIT (GLOBAL_DEPTH);
 	size_t i = 0;
 
 	hash = xcalloc (1, sizeof (Hash));
 	hash->directory = xcalloc (buckets, sizeof (Bucket *));
 
 	for (; i < buckets; i++)
-		hash->directory[i] = hash_bucket_new ();
+		hash->directory[i] = hash_bucket_new (GLOBAL_DEPTH, BUCKET_SIZE + 1);
 
 	hash->buckets = buckets;
 	hash->global_depth = GLOBAL_DEPTH;
+	hash->full_depth = buckets;
 
 	hash->hash_fun = hash_fun;
 	hash->match_fun = match_fun;
@@ -261,198 +273,148 @@ hash_size (Hash *hash)
 	return hash->size;
 }
 
-static inline void
-hash_clean_buckets (Hash *hash)
-{
-	size_t i = 0;
-	for (; i < hash->buckets; i++)
-		hash->directory[i]->color = HASH_BUCKET_WHITE;
-}
-
 void
 hash_free (Hash *hash)
 {
 	if (hash == NULL)
 		return;
 
-	Bucket **bucket = NULL;
-	size_t i = 0;
+	size_t i = hash->buckets;
 
-	hash_clean_buckets (hash);
-
-	for (i = 0; i < hash->buckets; i++)
-		{
-			bucket = &hash->directory[i];
-
-			switch ((*bucket)->color)
-				{
-				case HASH_BUCKET_WHITE:
-					{
-						(*bucket)->color = HASH_BUCKET_BLACK;
-						break;
-					}
-				case HASH_BUCKET_BLACK:
-					{
-						*bucket = NULL;
-						break;
-					}
-				}
-		}
-
-	for (i = 0; i < hash->buckets; i++)
-		{
-			bucket = &hash->directory[i];
-
-			if (*bucket != NULL)
-				hash_bucket_free (hash, *bucket);
-		}
+	/*
+	* From the last slot: A bucket is freed at its canonical
+	* slot, the lowest one, after all its other slots
+	*/
+	while (i-- > 0)
+		if (hash_is_canonical (i, hash->directory[i]))
+			hash_bucket_free (hash, hash->directory[i]);
 
 	xfree (hash->directory);
 	xfree (hash);
 }
 
+/*
+ * The directory takes the low bits of the hash, so they
+ * must be well mixed: int_hash is the identity, and the
+ * pointers of direct_hash have their low bits zero
+ */
 static inline uint32_t
 hash_probing_func (Hash *hash, const void *key)
 {
-	return hash->hash_fun (key) * 11;
+	return fmix32 (hash->hash_fun (key));
 }
 
 static inline Bucket *
 hash_get_bucket (Hash *hash, const void *key, uint32_t *hash_key)
 {
 	*hash_key = hash_probing_func (hash, key);
-	size_t index = *hash_key & ((1 << hash->global_depth) - 1);
-	return hash->directory[index];
+	return hash->directory[*hash_key & (hash->buckets - 1)];
 }
 
 static inline Record *
 hash_fetch_bucket_record (Hash *hash, Bucket *bucket,
-		const void *key, uint32_t hash_key, size_t *i_)
+		const void *key, uint32_t hash_key)
 {
 	Record *records = bucket->records;
-	size_t i = 0;
+	uint32_t i = 0;
 
 	for (; i < bucket->size; i++)
-		{
-			if (records[i].hash == hash_key
-					&& hash->match_fun (records[i].key, key))
-				{
-					*i_ = i;
-					return &records[i];
-				}
-		}
+		if (records[i].hash == hash_key
+				&& hash->match_fun (records[i].key, key))
+			return &records[i];
 
 	return NULL;
 }
 
-static inline int
-hash_insert_bucket_record (Hash *hash, Bucket *bucket,
-		const void *key, const void *value, uint32_t hash_key)
+static void
+hash_double_directory (Hash *hash)
 {
-	Record *record = NULL;
-	size_t i = 0;
-	int rc = 0;
-
-	record = hash_fetch_bucket_record (hash, bucket,
-			key, hash_key, &i);
-
-	if (record == NULL)
-		{
-			record = &bucket->records[bucket->size];
-			bucket->size++;
-			rc = 1;
-		}
-	else
-		hash_record_destroy (hash, record);
-
-	record->key   = (void *) key;
-	record->value = (void *) value;
-	record->hash  = hash_key;
-
-	return rc;
-}
-
-static inline int
-hash_remove_bucket_record (Hash *hash, Bucket *bucket,
-		const void *key, uint32_t hash_key)
-{
-	Record *record = NULL;
-	size_t i = 0;
-
-	record = hash_fetch_bucket_record (hash, bucket,
-			key, hash_key, &i);
-
-	if (record != NULL)
-		{
-			hash_record_destroy (hash, record);
-
-			for (i++; i < bucket->size; i++)
-				bucket->records[i - 1] = bucket->records[i];
-
-			bucket->size--;
-			return 1;
-		}
-
-	return 0;
-}
-
-static inline void
-hash_duplicate_buckets (Hash *hash)
-{
-	size_t old_buckets = hash->buckets;
-	size_t i = 0;
+	size_t old = hash->buckets;
 
 	hash->buckets *= 2;
 	hash->directory = xrealloc (hash->directory,
 			sizeof (Bucket *) * hash->buckets);
+	memcpy (hash->directory + old, hash->directory,
+			sizeof (Bucket *) * old);
 
-	for (i = old_buckets; i < hash->buckets; i++)
-		hash->directory[i] = hash->directory[i - old_buckets];
+	hash->global_depth++;
+	hash->full_depth = 0;
+}
+
+/*
+ * A split needs a bit above the local depth to tell the
+ * records apart: Records with the same hash can never be
+ * split, and the directory cannot grow past
+ * MAX_GLOBAL_DEPTH. Then the bucket grows instead
+ */
+static int
+hash_bucket_can_split (Hash *hash, const Bucket *bucket)
+{
+	uint32_t i = 1;
+
+	if (bucket->depth >= MAX_GLOBAL_DEPTH)
+		return 0; // LCOV_EXCL_LINE: 2^24 slots, too big for a test
+
+	for (; i < bucket->size; i++)
+		if (bucket->records[i].hash != bucket->records[0].hash)
+			return 1;
+
+	return 0;
 }
 
 static void
-hash_maybe_expand (Hash *hash, Bucket *bucket,
-		uint32_t hash_key)
+hash_maybe_split (Hash *hash, Bucket *bucket)
 {
-	if (!hash_bucket_is_full (bucket))
+	Bucket *b0 = NULL;
+	Bucket *b1 = NULL;
+	Bucket *dst = NULL;
+	uint32_t pattern = 0;
+	uint32_t depth = 0;
+	uint32_t bit = 0;
+	uint32_t n0 = 0;
+	uint32_t n1 = 0;
+	uint32_t i = 0;
+
+	if (bucket->size <= BUCKET_SIZE || !hash_bucket_can_split (hash, bucket))
 		return;
 
-	if (bucket->depth == hash->global_depth)
+	// The low bits of any record give the pattern
+	pattern = bucket->records[0].hash;
+	depth = bucket->depth;
+	bit = (uint32_t) 1 << depth;
+
+	if (depth == hash->global_depth)
+		hash_double_directory (hash);
+
+	for (i = 0; i < bucket->size; i++)
+		n1 += (bucket->records[i].hash & bit) != 0;
+
+	n0 = bucket->size - n1;
+
+	// A grown bucket may give more than BUCKET_SIZE records
+	// to one side
+	b0 = hash_bucket_new (depth + 1,
+			n0 > BUCKET_SIZE ? n0 + 1 : BUCKET_SIZE + 1);
+	b1 = hash_bucket_new (depth + 1,
+			n1 > BUCKET_SIZE ? n1 + 1 : BUCKET_SIZE + 1);
+
+	for (i = 0; i < bucket->size; i++)
 		{
-			hash_duplicate_buckets (hash);
-			hash->global_depth++;
+			dst = bucket->records[i].hash & bit ? b1 : b0;
+			dst->records[dst->size++] = bucket->records[i];
 		}
 
-	Bucket *bucket0 = hash_bucket_new ();
-	Bucket *bucket1 = hash_bucket_new ();
+	hash_directory_set (hash, pattern & (bit - 1), depth + 1, b0);
+	hash_directory_set (hash, (pattern & (bit - 1)) | bit, depth + 1, b1);
 
-	bucket0->depth = bucket1->depth = bucket->depth + 1;
-	size_t bit = 1 << bucket->depth;
+	if (depth + 1 == hash->global_depth)
+		hash->full_depth += 2;
 
-	Bucket **new_bucket = NULL;
-	Record *record = NULL;
-	size_t i = 0;
+	// The records were moved, not destroyed
+	xfree (bucket);
 
-	for (; i < bucket->size; i++)
-		{
-			record = &bucket->records[i];
-
-			new_bucket = record->hash & bit
-				? &bucket1
-				: &bucket0;
-
-			(*new_bucket)->records[(*new_bucket)->size] = *record;
-			(*new_bucket)->size++;
-		}
-
-	for (i = hash_key & (bit - 1); i < hash->buckets; i += bit)
-		hash->directory[i] = i & bit ? bucket1 : bucket0;
-
-	bucket->size = 0;
-	hash_bucket_free (hash, bucket);
-
-	hash_maybe_expand (hash, bucket0, hash_key);
-	hash_maybe_expand (hash, bucket1, hash_key);
+	hash_maybe_split (hash, b0);
+	hash_maybe_split (hash, b1);
 }
 
 int
@@ -461,15 +423,40 @@ hash_insert (Hash *hash, const void *key, const void *value)
 	assert (hash != NULL && key != NULL);
 
 	Bucket *bucket = NULL;
+	Record *record = NULL;
 	uint32_t hash_key = 0;
 
 	bucket = hash_get_bucket (hash, key, &hash_key);
+	record = hash_fetch_bucket_record (hash, bucket, key, hash_key);
 
-	if (!hash_insert_bucket_record (hash, bucket,
-				key, value, hash_key))
-		return 0;
+	// Replace, but keep what is given back again
+	if (record != NULL)
+		{
+			if (hash->destroy_key_fun != NULL && record->key != key)
+				hash->destroy_key_fun (record->key);
+			if (hash->destroy_value_fun != NULL && record->value != value)
+				hash->destroy_value_fun (record->value);
 
-	hash_maybe_expand (hash, bucket, hash_key);
+			record->key = (void *) key;
+			record->value = (void *) value;
+			return 0;
+		}
+
+	// Only a bucket that cannot be split is full
+	if (bucket->size == bucket->capacity)
+		{
+			bucket = xrealloc (bucket, sizeof (Bucket)
+					+ 2 * (size_t) bucket->capacity * sizeof (Record));
+			bucket->capacity *= 2;
+			hash_directory_set (hash, hash_key, bucket->depth, bucket);
+		}
+
+	record = &bucket->records[bucket->size++];
+	record->key = (void *) key;
+	record->value = (void *) value;
+	record->hash = hash_key;
+
+	hash_maybe_split (hash, bucket);
 
 	hash->size++;
 	hash->version++;
@@ -483,13 +470,10 @@ hash_lookup (Hash *hash, const void *key)
 
 	Bucket *bucket = NULL;
 	Record *record = NULL;
-
 	uint32_t hash_key = 0;
-	size_t i = 0;
 
 	bucket = hash_get_bucket (hash, key, &hash_key);
-	record = hash_fetch_bucket_record (hash, bucket,
-			key, hash_key, &i);
+	record = hash_fetch_bucket_record (hash, bucket, key, hash_key);
 
 	return record != NULL ? record->value : NULL;
 }
@@ -497,7 +481,71 @@ hash_lookup (Hash *hash, const void *key)
 int
 hash_contains (Hash *hash, const void *key)
 {
-	return hash_lookup (hash, key) != NULL;
+	assert (hash != NULL && key != NULL);
+
+	Bucket *bucket = NULL;
+	uint32_t hash_key = 0;
+
+	// A key may have a NULL value
+	bucket = hash_get_bucket (hash, key, &hash_key);
+	return hash_fetch_bucket_record (hash, bucket, key, hash_key) != NULL;
+}
+
+// Halve the directory while no bucket needs its top bit
+static void
+hash_maybe_shrink_directory (Hash *hash)
+{
+	size_t i = 0;
+
+	while (hash->full_depth == 0 && hash->global_depth > GLOBAL_DEPTH)
+		{
+			hash->buckets /= 2;
+			hash->global_depth--;
+			hash->directory = xrealloc (hash->directory,
+					sizeof (Bucket *) * hash->buckets);
+
+			for (i = 0; i < hash->buckets; i++)
+				if (hash_is_canonical (i, hash->directory[i])
+						&& hash->directory[i]->depth == hash->global_depth)
+					hash->full_depth++;
+		}
+}
+
+// Merge the bucket with its buddy while both are small
+static void
+hash_maybe_merge (Hash *hash, Bucket *bucket, uint32_t hash_key)
+{
+	Bucket *buddy = NULL;
+	uint32_t depth = 0;
+	uint32_t half = 0;
+	uint32_t pattern = 0;
+
+	while (bucket->depth > GLOBAL_DEPTH)
+		{
+			depth = bucket->depth;
+			half = (uint32_t) 1 << (depth - 1);
+			pattern = hash_key & (half - 1);
+			buddy = hash->directory[(hash_key & (2 * half - 1)) ^ half];
+
+			if (buddy->depth != depth
+					|| bucket->size + buddy->size > MERGE_SIZE)
+				break;
+
+			// MERGE_SIZE is below the capacity of any bucket
+			memcpy (bucket->records + bucket->size, buddy->records,
+					buddy->size * sizeof (Record));
+			bucket->size += buddy->size;
+			bucket->depth = depth - 1;
+
+			hash_directory_set (hash, pattern, depth - 1, bucket);
+
+			if (depth == hash->global_depth)
+				hash->full_depth -= 2;
+
+			xfree (buddy);
+		}
+
+	hash_maybe_shrink_directory (hash);
 }
 
 int
@@ -506,37 +554,25 @@ hash_remove (Hash *hash, const void *key)
 	assert (hash != NULL && key != NULL);
 
 	Bucket *bucket = NULL;
+	Record *record = NULL;
 	uint32_t hash_key = 0;
 
 	bucket = hash_get_bucket (hash, key, &hash_key);
+	record = hash_fetch_bucket_record (hash, bucket, key, hash_key);
 
-	if (!hash_remove_bucket_record (hash, bucket,
-				key, hash_key))
+	if (record == NULL)
 		return 0;
+
+	hash_record_destroy (hash, record);
+
+	// The order does not matter: The last record fills the hole
+	*record = bucket->records[--bucket->size];
+
+	hash_maybe_merge (hash, bucket, hash_key);
 
 	hash->size--;
 	hash->version++;
 	return 1;
-}
-
-static inline Bucket *
-hash_find_bucket (Hash *hash, size_t *from)
-{
-	Bucket *bucket = NULL;
-	size_t i = *from;
-
-	for (; i < hash->buckets; i++)
-		{
-			bucket = hash->directory[i];
-			if (bucket->color == HASH_BUCKET_WHITE
-					&& bucket->size > 0)
-				{
-					*from = i;
-					return bucket;
-				}
-		}
-
-	return NULL;
 }
 
 void
@@ -545,23 +581,19 @@ hash_foreach (Hash *hash, HFunc func, void *user_data)
 	assert (hash != NULL && func != NULL);
 
 	Bucket *bucket = NULL;
-	Record *record = NULL;
 	size_t i = 0;
-	size_t j = 0;
+	uint32_t j = 0;
 
-	hash_clean_buckets (hash);
-
-	while (hash_find_bucket (hash, &i))
+	for (; i < hash->buckets; i++)
 		{
 			bucket = hash->directory[i];
 
-			for (j = 0; j < bucket->size; j++)
-				{
-					record = &bucket->records[j];
-					func (record->key, record->value, user_data);
-				}
+			if (!hash_is_canonical (i, bucket))
+				continue;
 
-			bucket->color = HASH_BUCKET_BLACK;
+			for (j = 0; j < bucket->size; j++)
+				func (bucket->records[j].key, bucket->records[j].value,
+						user_data);
 		}
 }
 
@@ -569,10 +601,9 @@ void
 hash_iter_init (HashIter *iter, Hash *hash)
 {
 	assert (iter != NULL && hash != NULL);
+	assert (sizeof (RealIter) <= sizeof (HashIter));
 
 	RealIter *ri = (RealIter *) iter;
-
-	hash_clean_buckets (hash);
 
 	ri->bucket = 0;
 	ri->record = 0;
@@ -590,7 +621,6 @@ hash_iter_next (HashIter *iter, void **key, void **value)
 
 	Hash *hash = NULL;
 	Bucket *bucket = NULL;
-	Record *record = NULL;
 	size_t i = 0;
 	size_t j = 0;
 
@@ -599,30 +629,27 @@ hash_iter_next (HashIter *iter, void **key, void **value)
 	i = ri->bucket;
 	j = ri->record;
 
-	bucket = hash->directory[i];
-
-	if (j == bucket->size)
+	for (; i < hash->buckets; i++, j = 0)
 		{
-			bucket->color = HASH_BUCKET_BLACK;
-
-			if (hash_find_bucket (hash, &i) == NULL)
-				return 0;
-
 			bucket = hash->directory[i];
-			j = 0;
+
+			if (!hash_is_canonical (i, bucket) || j >= bucket->size)
+				continue;
+
+			if (key != NULL)
+				*key = bucket->records[j].key;
+
+			if (value != NULL)
+				*value = bucket->records[j].value;
+
+			ri->bucket = i;
+			ri->record = j + 1;
+			return 1;
 		}
 
-	record = &bucket->records[j];
-
-	if (key != NULL)
-		*key = record->key;
-
-	if (value != NULL)
-		*value = record->value;
-
-	ri->record = j + 1;
 	ri->bucket = i;
-	return 1;
+	ri->record = 0;
+	return 0;
 }
 
 List *
