@@ -183,6 +183,24 @@ START_TEST (test_ibitree_lookup_either)
 }
 END_TEST
 
+START_TEST (test_ibitree_lookup_frac_boundary)
+{
+	ibitree_insert (tree, 1, 4, xstrdup ("1-4"));
+	ibitree_insert (tree, 101, 110, xstrdup ("101-110"));
+
+	// 2 bases of 4: Below 60%, but at 50%
+	ck_assert_int_eq (ibitree_lookup (tree, 3, 6, 0.6, -1, 0, catcher, list), 0);
+	ck_assert_int_eq (ibitree_lookup (tree, 3, 6, 0.5, -1, 0, catcher, list), 1);
+
+	// Side by side: No overlap
+	ck_assert_int_eq (ibitree_lookup (tree, 5, 8, -1, -1, 0, catcher, list), 0);
+
+	// 1 base of 10 is 10%, even if 0.1 is a bit more as float
+	ck_assert_int_eq (ibitree_lookup (tree, 110, 130, 0.1, -1, 0, catcher, list), 1);
+	ck_assert_int_eq (ibitree_lookup (tree, 110, 130, 0.2, -1, 0, catcher, list), 0);
+}
+END_TEST
+
 Suite *
 make_ibitree_suite (void)
 {
@@ -200,6 +218,7 @@ make_ibitree_suite (void)
 	tcase_add_test (tc_core, test_ibitree_rotations);
 	tcase_add_test (tc_core, test_ibitree_lookup);
 	tcase_add_test (tc_core, test_ibitree_lookup_frac);
+	tcase_add_test (tc_core, test_ibitree_lookup_frac_boundary);
 	tcase_add_test (tc_core, test_ibitree_lookup_either);
 	suite_add_tcase (s, tc_core);
 

@@ -17,6 +17,7 @@
  */
 
 #include <assert.h>
+#include <limits.h>
 #include "wrapper.h"
 #include "ibitree.h"
 #include "log.h"
@@ -28,8 +29,15 @@
 #define _MAX(a,b) ((a) > (b) ? (a) : (b))
 #define _MIN(a,b) ((a) > (b) ? (b) : (a))
 
-#define DEFAULT_NODE_OVERLAP_FRAC      0.0000000001
-#define DEFAULT_INTERVAL_OVERLAP_FRAC  0.0000000001
+// A negative fraction: Any overlap, at least one base
+#define DEFAULT_NODE_OVERLAP_FRAC      0.0
+#define DEFAULT_INTERVAL_OVERLAP_FRAC  0.0
+
+/*
+ * The fractions come as float: 0.1f is 0.100000001, and
+ * 10% of 10 bases would need 2 bases without a slack
+ */
+#define FRAC_EPSILON 1e-6
 
 enum _IBiTreePos
 {
@@ -43,8 +51,7 @@ typedef enum _IBiTreePos IBiTreePos;
 static void
 ibitree_rem_node (IBiTree *tree, BiTreeNode *node, IBiTreePos pos)
 {
-	if (tree == NULL
-			|| (tree != NULL && tree->size == 0))
+	if (tree == NULL || tree->size == 0)
 		return;
 
 	BiTreeNode **position = node == NULL
@@ -115,7 +122,7 @@ static inline long
 max_high (const BiTreeNode *node)
 {
 	return bitree_is_eob (node)
-		? 0
+		? LONG_MIN
 		: ibitree_data (node)->max;
 }
 
@@ -240,70 +247,76 @@ ibitree_insert (IBiTree *tree, long low, long high, const void *data)
 	insert (tree, &bitree_root (tree), idata);
 }
 
+/*
+ * The overlap covers at least the fraction 'frac' of an
+ * interval of 'len' bases
+ */
+static inline int
+covers (long overlap_len, long len, double frac)
+{
+	return (double) overlap_len >= frac * (double) len
+		- FRAC_EPSILON * (double) len;
+}
+
 static int
 do_overlap (BiTreeNode *node, long low, long high,
-		float node_overlap_frac, float interval_overlap_frac,
+		double node_overlap_frac, double interval_overlap_frac,
 		int either, IBiTreeLookupData *ldata)
 {
-	// Node window
-	long wn = ibitree_data (node)->high - ibitree_data (node)->low;
+	IBiTreeNode *n = ibitree_data (node);
+	long overlap_len = 0;
+	long node_len = 0;
+	long interval_len = 0;
+	int node_ok = 0;
+	int interval_ok = 0;
 
-	// Interval window
-	long wi = high - low;
+	// The intervals are closed: [low, high]
+	overlap_len = _MIN (n->high, high) - _MAX (n->low, low) + 1;
+
+	if (overlap_len <= 0)
+		return 0;
+
+	node_len = n->high - n->low + 1;
+	interval_len = high - low + 1;
 
 	/*
-	* If overlaps wn with wi, then:
-	* wn + wi > max - min, so the in
-	* box (overlapped) is wn + wi - max + min
+	* Test if the overlap covers at least those fractions
+	* of the node and of the interval
 	*/
-	long in = wn + wi - _MAX (ibitree_data (node)->high, high)
-		+ _MIN (ibitree_data (node)->low, low);
+	node_ok = covers (overlap_len, node_len, node_overlap_frac);
+	interval_ok = covers (overlap_len, interval_len, interval_overlap_frac);
 
-	/*
-	* Fill the IBiTreeLookupData struct
-	*/
+	if (either ? !(node_ok || interval_ok) : !(node_ok && interval_ok))
+		return 0;
 
 	*ldata = (IBiTreeLookupData) {
-		.node_low      = ibitree_data (node)->low,
-		.node_high     = ibitree_data (node)->high,
+		.node_low      = n->low,
+		.node_high     = n->high,
 		.interval_low  = low,
 		.interval_high = high,
-		.overlap_pos   = _MAX (ibitree_data (node)->low, low),
-		.overlap_len   = in + 1,
-		.data          = ibitree_data (node)->data
+		.overlap_pos   = _MAX (n->low, low),
+		.overlap_len   = overlap_len,
+		.data          = n->data
 	};
 
-	/*
-	* Calculate the fraction covered for wn and wi
-	* and test if the in box covers at least those
-	* fractions
-	*/
-	return either
-		? (in >= (int)(wn * node_overlap_frac))
-			|| (in >= (int)(wi * interval_overlap_frac))
-		: (in >= (int)(wn * node_overlap_frac))
-			&& (in >= (int)(wi * interval_overlap_frac));
+	return 1;
 }
 
 static void
-lookup (BiTreeNode *node, long low, long high, float node_overlap_frac,
-		float interval_overlap_frac, int either, IBiTreeLookupFunc func,
+lookup (BiTreeNode *node, long low, long high, double node_overlap_frac,
+		double interval_overlap_frac, int either, IBiTreeLookupFunc func,
 		void *user_data, int *acm)
 {
-	if (bitree_is_eob (node))
+	/*
+	* No interval of this subtree ends at or after 'low':
+	* None of them can overlap the given interval
+	*/
+	if (bitree_is_eob (node) || ibitree_data (node)->max < low)
 		return;
 
-	/*
-	* If left child of node is present and max of left child is
-	* greater than or equal to given interval, then i may
-	* overlap with an interval is left subtree
-	*/
-	if (!bitree_is_eob (bitree_left (node))
-			&& ibitree_left (node)->max >= low)
-		{
-			lookup (bitree_left (node), low, high, node_overlap_frac,
-					interval_overlap_frac, either, func, user_data, acm);
-		}
+	// The interval may overlap the left subtree
+	lookup (bitree_left (node), low, high, node_overlap_frac,
+			interval_overlap_frac, either, func, user_data, acm);
 
 	/*
 	* The nodes are sorted by their low: If the node begins
