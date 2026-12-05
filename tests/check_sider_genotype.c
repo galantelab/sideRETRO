@@ -125,16 +125,16 @@ populate_db (sqlite3 *db, const char *bam1, const char *bam2)
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr2',1,100,'100M',100,100,'chr1',1,1,2,'*','*');\n"
 		"INSERT INTO alignment VALUES (3,'q3',97,'chr3',1,100,'100M',100,100,'chr1',1,1,1,'*','*');\n"
 		"INSERT INTO alignment VALUES (4,'q4',97,'chr4',1,100,'100M',100,100,'chr1',1,1,2,'*','*');\n"
-		"INSERT INTO clustering VALUES (1,2,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,2,2,3,100);\n"
-		"INSERT INTO clustering VALUES (3,2,3,3,100);\n"
-		"INSERT INTO clustering VALUES (4,2,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,2,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,2,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,2,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (4,2,4,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,2);\n"
 		"INSERT INTO cluster_merging VALUES (2,2,2);\n"
 		"INSERT INTO cluster_merging VALUES (3,3,2);\n"
 		"INSERT INTO cluster_merging VALUES (4,4,2);\n"
 		"INSERT INTO alignment VALUES (5,'q5',97,'chr9',1,100,'100M',100,100,'chr1',1,1,1,'*','*');\n"
-		"INSERT INTO clustering VALUES (5,2,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (5,2,5,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (5,5,2);\n"
 		"INSERT INTO retrocopy VALUES (5,'chr9',1,200,'PONGA1',1,100,2,1,0.0,NULL,0,NULL,0,NULL,0,NULL,0);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',1,200,'PONGA1',1,100,2,1,0.0,NULL,0,NULL,0,NULL,0,NULL,0);\n"
@@ -327,6 +327,7 @@ START_TEST (test_genotype_cram_no_reference)
 	xunlink (ref);
 	xfree (ref_fai);
 
+	fill_clustering (db);
 	genotype (db_prepare_genotype_stmt (db),
 			db_prepare_intron_retention_stmt (db), 1, 0, NULL);
 }
@@ -365,6 +366,7 @@ START_TEST (test_genotype_deep)
 	xfclose (fp);
 
 	populate_db (db, sam_file, sam_file);
+	fill_clustering (db);
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
@@ -609,8 +611,8 @@ START_TEST (test_genotype_intron)
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr1',300,60,'100M',100,100,'chr2',1,1,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (1,1,'chr1',1,200,'GENE',31);\n"
 		"INSERT INTO cluster VALUES (2,1,'chr1',300,400,'SINGLE',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,1,2,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO cluster_merging VALUES (2,2,1);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',1,200,'GENE',1,100,2,1,0.0,NULL,0,NULL,0,NULL,0,NULL,0);\n"

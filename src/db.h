@@ -25,7 +25,7 @@
 
 /* Database schema version */
 #define DB_SCHEMA_MAJOR_VERSION 0
-#define DB_SCHEMA_MINOR_VERSION 20
+#define DB_SCHEMA_MINOR_VERSION 21
 
 #define DB_DEFAULT_CACHE_SIZE 2000
 
@@ -97,7 +97,8 @@ void db_insert_overlapping (sqlite3_stmt *stmt, int exon_id,
 
 sqlite3_stmt * db_prepare_clustering_stmt (sqlite3 *db);
 void db_insert_clustering (sqlite3_stmt *stmt, int cluster_id, int cluster_sid,
-		int alignment_id, int label, int neighbors);
+		int alignment_id, int label, int neighbors, int source_id,
+		const char *qname, int mapq, int pgmate, long start, long end);
 
 sqlite3_stmt * db_prepare_cluster_stmt (sqlite3 *db);
 void db_insert_cluster (sqlite3_stmt *stmt, int id, int sid, const char *chr,

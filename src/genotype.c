@@ -275,16 +275,14 @@ prepare_alignment_score_query_stmt (sqlite3 *db)
 	log_trace ("Inside %s", __func__);
 
 	const char sql[] =
-		"SELECT a.mapq\n"
+		"SELECT c.mapq\n"
 		"FROM retrocopy AS r\n"
 		"INNER JOIN cluster_merging AS cm\n"
 		"	ON r.id = cm.retrocopy_id\n"
 		"INNER JOIN clustering AS c\n"
 		"	USING (cluster_id, cluster_sid)\n"
-		"INNER JOIN alignment AS a\n"
-		"	ON c.alignment_id = a.id\n"
 		"WHERE r.id = $RID\n"
-		"	AND a.source_id = $SID";
+		"	AND c.source_id = $SID";
 
 	log_debug ("Query schema:\n%s", sql);
 	return db_prepare (db, sql);

@@ -19,6 +19,8 @@
 #ifndef CHECK_SIDER_H
 #define CHECK_SIDER_H
 
+#include <sqlite3.h>
+
 Suite * make_list_suite           (void);
 Suite * make_hash_suite           (void);
 Suite * make_array_suite          (void);
@@ -52,6 +54,13 @@ Suite * make_fault_suite          (void);
  */
 void write_cram_reference (const char *in, const char *ref, int len, unsigned seed);
 void write_cram           (const char *in, const char *cram, const char *ref, int len);
+
+/*
+ * The clustering columns merge-call fills from the
+ * alignments (check_sider_cluster.c), for the clustering
+ * rows written by hand
+ */
+void fill_clustering (sqlite3 *db);
 
 #ifdef HAVE_LD_WRAP
 /*

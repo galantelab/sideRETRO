@@ -32,6 +32,48 @@
 
 #define QUERY_COLUMNS 5
 
+/*
+ * What merge-call keeps from each clustered alignment, for
+ * the tests whose clustering rows are written by hand: An
+ * alignment is a parental gene mate when it and its mate at
+ * the cluster gene are both primary, the two reads of the
+ * pair, and the mate is not clipped
+ */
+void
+fill_clustering (sqlite3 *db)
+{
+	const char sql[] =
+		"UPDATE clustering SET\n"
+		"	source_id = (SELECT source_id FROM alignment WHERE id = alignment_id),\n"
+		"	qname = (SELECT qname FROM alignment WHERE id = alignment_id),\n"
+		"	mapq = (SELECT mapq FROM alignment WHERE id = alignment_id),\n"
+		"	start = (SELECT pos FROM alignment WHERE id = alignment_id),\n"
+		"	end = (\n"
+		"		SELECT CASE WHEN rlen <= 0 THEN pos ELSE pos + rlen - 1 END\n"
+		"		FROM alignment WHERE id = alignment_id),\n"
+		"	pgmate = EXISTS (\n"
+		"		SELECT 1\n"
+		"		FROM alignment AS a\n"
+		"		INNER JOIN cluster AS cl\n"
+		"			ON cl.id = clustering.cluster_id\n"
+		"				AND cl.sid = clustering.cluster_sid\n"
+		"		INNER JOIN alignment AS m\n"
+		"			ON m.qname = a.qname AND m.source_id = a.source_id\n"
+		"		INNER JOIN overlapping AS o\n"
+		"			ON o.alignment_id = m.id\n"
+		"		INNER JOIN exon AS e\n"
+		"			ON e.id = o.exon_id AND e.gene_name = cl.gene_name\n"
+		"		WHERE a.id = clustering.alignment_id\n"
+		"			AND m.id != a.id\n"
+		"			AND (a.flag & 0x900) = 0\n"
+		"			AND (m.flag & 0xC0) != (a.flag & 0xC0)\n"
+		"			AND (m.flag & 0x900) = 0\n"
+		"			AND m.cigar NOT GLOB '*[SH]*')\n"
+		"WHERE EXISTS (SELECT 1 FROM alignment WHERE id = alignment_id)";
+
+	db_exec (db, sql);
+}
+
 static sqlite3 *
 create_db (char *db_path)
 {
@@ -319,6 +361,89 @@ START_TEST (test_cluster_overlapped_genes)
 }
 END_TEST
 
+START_TEST (test_cluster_kept_values)
+{
+	/*
+	* Reads at chr1 and their mates at the exons of 'gene1'
+	* (chr5). Only q1 and q7 - at another sample - count as
+	* parental gene mates (pgmate):
+	* - q2: the mate is clipped;
+	* - q3: a supplementary alignment of the mate;
+	* - q4: the mate is outside the exons: Not clustered;
+	* - q5: the mate is at another gene: Not clustered for 'gene1';
+	* - q6: the other piece of the same read, a split read;
+	* - q8: the read at chr1 is a supplementary piece
+	* The reclustering by the genotype support (2) leaves q7
+	* out, and must keep the values of the others
+	*/
+	const char sql[] =
+		"INSERT INTO exon VALUES (1,'gene1','chr5',100,300,'+','eg1','ee1');\n"
+		"INSERT INTO exon VALUES (2,'gene1','chr5',500,700,'+','eg1','ee2');\n"
+		"INSERT INTO exon VALUES (3,'gene2','chr5',2000,2300,'+','eg2','ee3');\n"
+		"INSERT INTO alignment VALUES (1,'q1',97,'chr1',50,30,'100M',100,100,'chr5',150,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (2,'q1',145,'chr5',150,60,'100M',100,100,'chr1',50,10,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (3,'q2',97,'chr1',55,60,'100M',100,100,'chr5',150,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (4,'q2',145,'chr5',150,60,'90M10S',100,90,'chr1',55,10,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (5,'q3',97,'chr1',60,60,'100M',100,100,'chr5',150,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (6,'q3',2193,'chr5',150,60,'100M',100,100,'chr1',60,14,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (7,'q4',97,'chr1',65,60,'100M',100,100,'chr5',350,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (8,'q4',145,'chr5',350,60,'100M',100,100,'chr1',65,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (9,'q5',97,'chr1',70,60,'100M',100,100,'chr5',2100,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (10,'q5',145,'chr5',2100,60,'100M',100,100,'chr1',70,10,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (11,'q6',97,'chr1',75,60,'76M24S',100,76,'chr1',400,2,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (12,'q6',2145,'chr5',150,60,'76H24M',24,24,'chr1',400,14,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (13,'q7',97,'chr1',80,60,'100M',100,100,'chr5',550,2,2,'*','*');\n"
+		"INSERT INTO alignment VALUES (14,'q7',145,'chr5',550,60,'100M',100,100,'chr1',80,10,2,'*','*');\n"
+		"INSERT INTO alignment VALUES (15,'q8',2147,'chr1',85,60,'76H24M',24,24,'chr5',600,6,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (16,'q8',99,'chr5',520,60,'76M24S',100,76,'chr5',600,8,1,'*','*');\n"
+		"INSERT INTO alignment VALUES (17,'q8',147,'chr5',600,60,'100M',100,100,'chr5',520,8,1,'*','*');\n"
+		"INSERT INTO overlapping VALUES (1,2,150,100);\n"
+		"INSERT INTO overlapping VALUES (1,4,150,90);\n"
+		"INSERT INTO overlapping VALUES (1,6,150,100);\n"
+		"INSERT INTO overlapping VALUES (3,10,2100,100);\n"
+		"INSERT INTO overlapping VALUES (1,12,150,24);\n"
+		"INSERT INTO overlapping VALUES (2,14,550,100);\n"
+		"INSERT INTO overlapping VALUES (2,16,520,76);\n"
+		"INSERT INTO overlapping VALUES (2,17,600,100);";
+
+	/*
+	* alignment_id, source_id, qname, mapq, pgmate, start
+	* and end of the clustered reads
+	*/
+	const char count_fmt[] =
+		"SELECT group_concat(v, ' ') = %s\n"
+		"FROM (\n"
+		"	SELECT alignment_id || ',' || source_id || ',' || qname || ','\n"
+		"		|| mapq || ',' || pgmate || ',' || start || ',' || end AS v\n"
+		"	FROM clustering\n"
+		"	WHERE cluster_sid = %d\n"
+		"	ORDER BY alignment_id)";
+
+	const char expected_sid1[] =
+		"'1,1,q1,30,1,50,149 3,1,q2,60,0,55,154 5,1,q3,60,0,60,159 "
+		"11,1,q6,60,0,75,150 13,2,q7,60,1,80,179 15,1,q8,60,0,85,108'";
+
+	const char expected_sid2[] =
+		"'1,1,q1,30,1,50,149 3,1,q2,60,0,55,154 5,1,q3,60,0,60,159 "
+		"11,1,q6,60,0,75,150 15,1,q8,60,0,85,108'";
+
+	char *query = NULL;
+	int count = 0;
+
+	// Clustering
+	xasprintf (&query, count_fmt, expected_sid1, 1);
+	ck_assert_int_eq (run_cluster_count (0, sql, 2, NULL, query, &count), 1);
+	ck_assert_int_eq (count, 1);
+	xfree (query);
+
+	// Reclustering
+	xasprintf (&query, count_fmt, expected_sid2, 2);
+	ck_assert_int_eq (run_cluster_count (0, sql, 2, NULL, query, &count), 1);
+	ck_assert_int_eq (count, 1);
+	xfree (query);
+}
+END_TEST
+
 START_TEST (test_cluster_none)
 {
 	// No abnormal alignment: No cluster
@@ -355,6 +480,7 @@ make_cluster_suite (void)
 	tcase_add_test (tc_core, test_cluster_with_genotype_support);
 	tcase_add_test (tc_core, test_cluster_none);
 	tcase_add_test (tc_core, test_cluster_overlapped_genes);
+	tcase_add_test (tc_core, test_cluster_kept_values);
 	suite_add_tcase (s, tc_core);
 
 	return s;

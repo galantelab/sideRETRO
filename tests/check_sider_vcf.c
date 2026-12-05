@@ -174,6 +174,7 @@ populate_db (sqlite3 *db)
 		"INSERT INTO exon VALUES (13,'gene1','chr1',4000,5000,'+','eg1','ee13');\n"
 		"INSERT INTO junction VALUES (1,1,13,5);\n"
 		"INSERT INTO evidence VALUES (1,1,1);\n"
+		"INSERT INTO evidence VALUES (1,12,2);\n"
 		"INSERT INTO evidence VALUES (2,2,2);\n"
 		"INSERT INTO evidence VALUES (2,2,4);\n"
 		"INSERT INTO evidence VALUES (2,3,8);\n"
@@ -202,17 +203,17 @@ populate_db (sqlite3 *db)
 		"INSERT INTO alignment VALUES (9,'q9',97,'chr14',200,20,'100M10S',100,50,'chr14',1,8,1,'*','*');\n"
 		"INSERT INTO alignment VALUES (10,'q10',97,'chr14',400,20,'100M10S',100,50,'chr14',1,8,1,'*','*');\n"
 		"INSERT INTO alignment VALUES (11,'q11',97,'chr14',500,20,'100M10S',100,50,'chr14',1,8,1,'*','*');\n"
-		"INSERT INTO clustering VALUES (1,2,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,2,2,3,100);\n"
-		"INSERT INTO clustering VALUES (3,2,3,3,100);\n"
-		"INSERT INTO clustering VALUES (4,2,4,3,100);\n"
-		"INSERT INTO clustering VALUES (5,2,5,3,100);\n"
-		"INSERT INTO clustering VALUES (6,2,6,3,100);\n"
-		"INSERT INTO clustering VALUES (7,2,7,3,100);\n"
-		"INSERT INTO clustering VALUES (8,2,8,3,100);\n"
-		"INSERT INTO clustering VALUES (9,2,9,3,100);\n"
-		"INSERT INTO clustering VALUES (10,2,10,3,100);\n"
-		"INSERT INTO clustering VALUES (11,2,11,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,2,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,2,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,2,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (4,2,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (5,2,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (6,2,6,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (7,2,7,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (8,2,8,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (9,2,9,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (10,2,10,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (11,2,11,3,100);\n"
 		"INSERT INTO cluster VALUES (1,2,'chr10',1,300,'gene1',31);\n"
 		"INSERT INTO cluster VALUES (2,2,'chr11',1,300,'gene2_1',31);\n"
 		"INSERT INTO cluster VALUES (3,2,'chr11',200,500,'gene2_2',31);\n"
@@ -287,6 +288,7 @@ START_TEST (test_vcf)
 		.insertion_file = insertion_file
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	/* TIME TO TEST */
@@ -373,11 +375,11 @@ START_TEST (test_vcf)
 	// Read names by retrocopy: 'sample:read,read'
 	// One read per line, sorted by read name for each sample.
 	// Read names may have colons (Illumina). The roles come from
-	// the evidence of each retrocopy: q1 is split_left only at
-	// RTC000001
+	// the evidence of each retrocopy: q1 is split_left and, by
+	// its piece out of the clusters, split_right at RTC000001
 	const char *rnames[] = {
 		"#retrocopy_id\tsample\tread_name\trole\n",
-		"RTC000001\tPONGA\tq1\tsplit_left\n",
+		"RTC000001\tPONGA\tq1\tsplit_left,split_right\n",
 		"RTC000002\tPONGA\tA00123:45:HV7KJDSXY:1:1101:12345:6789\tsplit_right,polya\n",
 		"RTC000002\tPONGA\tq5\tjunction\n",
 		"RTC000003\tPONGA\tq2\tdiscordant\n",
@@ -437,6 +439,7 @@ START_TEST (test_vcf)
 			| VCF_FILTER_LOW_SR | VCF_FILTER_ONE_BREAKPOINT
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt2);
 
 	const char *filters2[] = {
@@ -580,10 +583,10 @@ START_TEST (test_vcf_edge)
 		"INSERT INTO cluster VALUES (2,1,'chr10',450,550,'gene1',31);\n"
 		"INSERT INTO cluster VALUES (3,1,'chr10',3950,4050,'gene1',31);\n"
 		"INSERT INTO cluster VALUES (4,1,'chrZ',100,200,'gene1',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,1,2,3,100);\n"
-		"INSERT INTO clustering VALUES (3,1,3,3,100);\n"
-		"INSERT INTO clustering VALUES (4,1,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,1,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (4,1,4,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO cluster_merging VALUES (2,2,1);\n"
 		"INSERT INTO cluster_merging VALUES (3,3,1);\n"
@@ -620,6 +623,7 @@ START_TEST (test_vcf_edge)
 		.min_mapq = VCF_DEFAULT_MIN_MAPQ
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (grep_vcf (vcf_file, "chr1\t1\tRTC000001\tG\t"));
@@ -673,6 +677,7 @@ START_TEST (test_vcf_parental_chosen)
 		.insertion_file = insertion_file
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	// PG is the chosen gene, the others go to PGALT and the
@@ -757,43 +762,43 @@ START_TEST (test_vcf_primer)
 		"INSERT INTO insertion VALUES (7,NULL,NULL,0,NULL,NULL,0,NULL,NULL,'GG','TT');\n"
 		"INSERT INTO alignment VALUES (1,'q1',97,'chr1',54,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (1,1,'chr1',54,154,'geneM',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',54,154,'geneM',1,54,2,0,1,60,3,53,3,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,1,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr1',6,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (2,1,'chr1',6,106,'geneP',31);\n"
-		"INSERT INTO clustering VALUES (2,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,1,2,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (2,2,1);\n"
 		"INSERT INTO retrocopy VALUES (2,'chr1',6,106,'geneP',1,6,2,0,1,5,2,NULL,0,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,2,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (3,'q3',97,'chr1',195,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (3,1,'chr1',195,295,'geneP',31);\n"
-		"INSERT INTO clustering VALUES (3,1,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,1,3,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (3,3,1);\n"
 		"INSERT INTO retrocopy VALUES (3,'chr1',195,295,'geneP',1,195,2,0,1,NULL,0,195,2,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,3,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (4,'q4',97,'chr1',120,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (4,1,'chr1',120,220,'geneP',31);\n"
-		"INSERT INTO clustering VALUES (4,1,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (4,1,4,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (4,4,1);\n"
 		"INSERT INTO retrocopy VALUES (4,'chr1',120,220,'geneP',1,120,2,0,1,NULL,0,NULL,0,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,4,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (5,'q5',97,'chr1',140,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (5,1,'chr1',140,240,'geneP',31);\n"
-		"INSERT INTO clustering VALUES (5,1,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (5,1,5,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (5,5,1);\n"
 		"INSERT INTO retrocopy VALUES (5,'chr1',140,240,'geneP',1,140,2,0,1,150,3,20,3,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,5,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (6,'q6',97,'chr1',103,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (6,1,'chr1',103,203,'geneP',31);\n"
-		"INSERT INTO clustering VALUES (6,1,6,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (6,1,6,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (6,6,1);\n"
 		"INSERT INTO retrocopy VALUES (6,'chr1',103,203,'geneP',1,103,2,0,1,100,3,103,3,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,6,0,5,-30.0,-1.5,-0.1);\n"
 		"INSERT INTO alignment VALUES (7,'q7',97,'chrZ',46,60,'100M',100,100,'chr2',1,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (7,1,'chrZ',46,146,'geneZ',31);\n"
-		"INSERT INTO clustering VALUES (7,1,7,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (7,1,7,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (7,7,1);\n"
 		"INSERT INTO retrocopy VALUES (7,'chrZ',46,146,'geneZ',1,46,2,0,1,50,3,45,3,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,7,0,5,-30.0,-1.5,-0.1);\n"
@@ -854,6 +859,7 @@ START_TEST (test_vcf_primer)
 		.primer_flank = 10
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	fp = xfopen (primer_file, "r");
@@ -899,8 +905,8 @@ START_TEST (test_vcf_intron_retention)
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr2',50,60,'100M',100,100,'chr5',100,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (1,1,'chr1',50,150,'gene1',31);\n"
 		"INSERT INTO cluster VALUES (2,1,'chr2',50,150,'gene1',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,1,2,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO cluster_merging VALUES (2,2,1);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',50,150,'gene1',1,100,1,0,1,NULL,0,NULL,0,NULL,0,NULL,0);\n"
@@ -935,6 +941,7 @@ START_TEST (test_vcf_intron_retention)
 	// An intron needs a sample with enough reads: Two reads
 	// from two samples do not report the first intron. IR sums
 	// the reads of all samples at the introns reported
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (grep_vcf (vcf_file, "chr1\t99\tRTC000001\t"));
@@ -943,12 +950,14 @@ START_TEST (test_vcf_intron_retention)
 
 	// A single read is enough: Both introns, by their position
 	opt.min_ir = 1;
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (grep_vcf (vcf_file, ";IR=6;IRLIST=ee1-ee2:2,ee2-ee3:4;"));
 
 	// No sample has 4 reads at any intron
 	opt.min_ir = 4;
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (grep_vcf (vcf_file, "chr1\t99\tRTC000001\t"));
@@ -992,9 +1001,9 @@ START_TEST (test_vcf_sample_order)
 		"INSERT INTO cluster VALUES (1,1,'chr1',50,150,'gene1',31);\n"
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr1',60,60,'100M',100,100,'chr5',110,2,2,'*','*');\n"
 		"INSERT INTO alignment VALUES (3,'q3',97,'chr1',70,60,'100M',100,100,'chr5',120,2,3,'*','*');\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,2,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,3,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',50,150,'gene1',1,100,1,0,1,NULL,0,NULL,0,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,1,9,0,-0.1,-1.5,-30.0);\n"
@@ -1020,6 +1029,7 @@ START_TEST (test_vcf_sample_order)
 		.rnames_file = rnames_file
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	// By name, then by the order at process-sample
@@ -1125,6 +1135,7 @@ START_TEST (test_vcf_target_site)
 					"UPDATE retrocopy SET %s WHERE id = 8", cases[i].update);
 			db_exec (db, sql);
 
+			fill_clustering (db);
 			vcf (db, vcf_file, &opt);
 
 			ck_assert_msg (grep_vcf (vcf_file, cases[i].info),
@@ -1276,6 +1287,7 @@ START_TEST (test_vcf_tsite_repeat)
 					cases[i].right, cases[i].right > 0);
 			db_exec (db, sql);
 
+			fill_clustering (db);
 			vcf (db, vcf_file, &opt);
 
 			ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", "chrY\t"),
@@ -1299,6 +1311,7 @@ START_TEST (test_vcf_tsite_repeat)
 
 	// The filter can be disabled: Neither checked nor declared
 	opt.disabled_filters = VCF_FILTER_NO_HALLMARK;
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (!grep_vcf_record (vcf_file, "\tRTC000008\t", "NoHallmark"));
@@ -1428,6 +1441,7 @@ START_TEST (test_vcf_tsd_unit)
 					cases[i].left_seq, cases[i].right_seq);
 			db_exec (db, sql);
 
+			fill_clustering (db);
 			vcf (db, vcf_file, &opt);
 
 			ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", "chrY\t"),
@@ -1508,6 +1522,7 @@ START_TEST (test_vcf_non_primary)
 					"UPDATE retrocopy SET chr = '%s' WHERE id = 8", cases[i].chr);
 			db_exec (db, sql);
 
+			fill_clustering (db);
 			vcf (db, vcf_file, &opt);
 
 			ck_assert_msg (grep_vcf_record (vcf_file, "\tRTC000008\t", "NonPrimary")
@@ -1518,6 +1533,7 @@ START_TEST (test_vcf_non_primary)
 
 	// Another naming: The RefSeq accessions of the chromosomes
 	opt.primary_chr = "^NC_0000(0[1-9]|1[0-9]|2[0-4])\\.[0-9]+$";
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
 	ck_assert (!grep_vcf_record (vcf_file, "\tRTC000008\t", "NonPrimary"));
@@ -1548,6 +1564,7 @@ START_TEST (test_vcf_primary_regex_fail)
 		.primary_chr = "(chr"
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 }
 END_TEST
@@ -1573,6 +1590,8 @@ START_TEST (test_vcf_pgmates)
 	* - q8: the read at the site is a supplementary piece of
 	*   a pair of 'gene1' (its primary and its mate there), as
 	*   with a stretch shared by the site and an exon
+	* merge-call marks them at the clustering table
+	* (test_cluster_kept_values)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
@@ -1607,14 +1626,14 @@ START_TEST (test_vcf_pgmates)
 		"INSERT INTO overlapping VALUES (2,16,520,76);\n"
 		"INSERT INTO overlapping VALUES (2,17,600,100);\n"
 		"INSERT INTO cluster VALUES (1,1,'chr1',50,180,'gene1',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,3,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,5,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,7,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,9,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,11,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,13,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,15,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,7,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,9,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,11,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,13,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,15,3,100);\n"
 		"INSERT INTO cluster_merging VALUES (1,1,1);\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',50,180,'gene1',1,150,1,0,1,NULL,0,NULL,0,NULL,0,NULL,0);\n"
 		"INSERT INTO genotype VALUES (1,1,0,5,-30.0,-1.5,-0.1);\n"
@@ -1625,6 +1644,7 @@ START_TEST (test_vcf_pgmates)
 	close (fd);
 	db = db_create (db_file);
 	db_exec (db, sql);
+	fill_clustering (db);
 
 	create_vcf (vcf_file);
 	create_fasta (fasta_file);
@@ -1653,7 +1673,7 @@ START_TEST (test_vcf_pgmates)
 	ck_assert (grep_vcf_record (vcf_file, "\tRTC000001\t", "NoParentalMate"));
 
 	// No fragment at all: PGMATES is not reported
-	db_exec (db, "DELETE FROM alignment WHERE id IN (2, 14)");
+	db_exec (db, "UPDATE clustering SET pgmate = 0");
 	opt.min_pgmates = 1;
 	vcf (db, vcf_file, &opt);
 
@@ -1698,6 +1718,7 @@ START_TEST (test_vcf_no_genotype_fail)
 		.max_tsd = VCF_DEFAULT_MAX_TSD
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 }
 END_TEST
@@ -1730,6 +1751,7 @@ START_TEST (test_vcf_reference_fail)
 		.max_tsd = VCF_DEFAULT_MAX_TSD
 	};
 
+	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 }
 END_TEST

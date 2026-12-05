@@ -38,6 +38,48 @@ struct _Clustering
 
 typedef struct _Clustering Clustering;
 
+/*
+ * A clustered alignment, with what the next steps need from
+ * it: They do not have to read the alignment table again
+ */
+struct _ClusteringPoint
+{
+	int   aid;
+	int   source_id;
+	char *qname;
+	int   mapq;
+	int   pgmate;
+};
+
+typedef struct _ClusteringPoint ClusteringPoint;
+
+static ClusteringPoint *
+clustering_point_new (int aid, int source_id, const char *qname,
+		int mapq, int pgmate)
+{
+	ClusteringPoint *cp = NULL;
+
+	cp = xcalloc (1, sizeof (ClusteringPoint));
+
+	cp->aid = aid;
+	cp->source_id = source_id;
+	cp->qname = xstrdup (qname);
+	cp->mapq = mapq;
+	cp->pgmate = pgmate;
+
+	return cp;
+}
+
+static void
+clustering_point_free (ClusteringPoint *cp)
+{
+	if (cp == NULL)
+		return; // LCOV_EXCL_LINE: static: never NULL
+
+	xfree (cp->qname);
+	xfree (cp);
+}
+
 static inline Hash *
 cluster_filter_new (void)
 {
@@ -193,12 +235,18 @@ prepare_query_stmt (sqlite3 *db)
 	* Catch all alignments whose mate overlaps
 	* a given exon and sort by chromosome and gene,
 	* so the clustering will procide for each gene
-	* by its abnormal reads along the chromosomes
+	* by its abnormal reads along the chromosomes.
+	* Keep what the next steps need from them: An
+	* alignment is a parental gene mate (pgmate) when
+	* it and its mate at the gene are both primary, the
+	* two reads of the pair, and the mate is not clipped
 	*/
 	const char sql[] =
 		"WITH\n"
-		"	alignment_overlaps_exon(id, qname, source_id, chr, pos, rlen, type, gene_name) AS (\n"
-		"		SELECT a.id, a.qname, a.source_id, a.chr, a.pos, a.rlen, a.type, e.gene_name\n"
+		"	alignment_overlaps_exon(id, qname, source_id, chr, pos, rlen, type,\n"
+		"		flag, mapq, cigar, gene_name) AS (\n"
+		"		SELECT a.id, a.qname, a.source_id, a.chr, a.pos, a.rlen, a.type,\n"
+		"			a.flag, a.mapq, a.cigar, e.gene_name\n"
 		"		FROM alignment AS a\n"
 		"		LEFT JOIN overlapping AS o\n"
 		"			ON a.id = o.alignment_id\n"
@@ -206,7 +254,7 @@ prepare_query_stmt (sqlite3 *db)
 		"			ON e.id = o.exon_id\n"
 		"		WHERE type != $NONE\n"
 		"	)\n"
-		"SELECT DISTINCT aoe1.id,\n"
+		"SELECT aoe1.id,\n"
 		"	aoe1.chr,\n"
 		"	aoe1.pos,\n"
 		"	CASE\n"
@@ -215,7 +263,14 @@ prepare_query_stmt (sqlite3 *db)
 		"		ELSE\n"
 		"			(aoe1.pos + aoe1.rlen - 1)\n"
 		"	END,\n"
-		"	aoe2.gene_name\n"
+		"	aoe2.gene_name,\n"
+		"	aoe1.source_id,\n"
+		"	aoe1.qname,\n"
+		"	aoe1.mapq,\n"
+		"	MAX((aoe1.flag & 0x900) = 0\n"
+		"		AND (aoe2.flag & 0x900) = 0\n"
+		"		AND (aoe2.flag & 0xC0) != (aoe1.flag & 0xC0)\n"
+		"		AND aoe2.cigar NOT GLOB '*[SH]*')\n"
 		"FROM alignment_overlaps_exon AS aoe1\n"
 		"INNER JOIN alignment_overlaps_exon AS aoe2\n"
 		"	USING (qname, source_id)\n"
@@ -223,6 +278,7 @@ prepare_query_stmt (sqlite3 *db)
 		"	AND aoe2.type & $EXONIC\n"
 		"	AND ((NOT aoe1.type & $EXONIC)\n"
 		"		OR (aoe1.type & $EXONIC AND aoe1.gene_name IS NOT aoe2.gene_name))\n"
+		"GROUP BY aoe1.id, aoe2.gene_name\n"
 		"ORDER BY aoe1.chr ASC, aoe2.gene_name ASC, aoe1.pos ASC, aoe1.rlen ASC";
 
 	log_debug ("Query schema:\n%s", sql);
@@ -243,7 +299,7 @@ static void
 dump_clustering (Point *p, void *user_data)
 {
 	Clustering *c = user_data;
-	const int *alignment_id = p->data;
+	const ClusteringPoint *cp = p->data;
 
 	int id = c->id;
 	int sid = c->sid;
@@ -256,13 +312,14 @@ dump_clustering (Point *p, void *user_data)
 		id += p->id;
 
 	log_debug ("Dump cluster [%d %d] aid = %d label = %d n = %d",
-			id, sid, *alignment_id, p->label, p->neighbors);
+			id, sid, cp->aid, p->label, p->neighbors);
 
 	// Set id => sid => filter hash
 	cluster_filter_set (c->cluster_h, id, sid, c->filter);
 
-	db_insert_clustering (c->stmt, id, sid, *alignment_id,
-			p->label, p->neighbors);
+	db_insert_clustering (c->stmt, id, sid, cp->aid,
+			p->label, p->neighbors, cp->source_id, cp->qname,
+			cp->mapq, cp->pgmate, p->low, p->high);
 }
 
 static int
@@ -281,11 +338,15 @@ clustering (sqlite3_stmt *clustering_stmt, const long eps,
 	char *gene_name_prev = NULL;
 	const char *gene_name = NULL;
 
-	int *aid_alloc = NULL;
+	ClusteringPoint *cp = NULL;
+	const char *qname = NULL;
 
 	int aid = 0;
 	long astart = 0;
 	long aend = 0;
+	int source_id = 0;
+	int mapq = 0;
+	int pgmate = 0;
 	int acm = 0;
 
 	// Prepare query stmt
@@ -312,11 +373,15 @@ clustering (sqlite3_stmt *clustering_stmt, const long eps,
 			astart    = db_column_int64 (query_stmt, 2);
 			aend      = db_column_int64 (query_stmt, 3);
 			gene_name = db_column_text  (query_stmt, 4);
+			source_id = db_column_int   (query_stmt, 5);
+			qname     = db_column_text  (query_stmt, 6);
+			mapq      = db_column_int   (query_stmt, 7);
+			pgmate    = db_column_int   (query_stmt, 8);
 
 			// First loop - Init dbscan, chr_prev and gene_name_prev
 			if (chr_prev == NULL && gene_name_prev == NULL)
 				{
-					dbscan = dbscan_new (xfree);
+					dbscan = dbscan_new ((DestroyNotify) clustering_point_free);
 					chr_prev = xstrdup (chr);
 					gene_name_prev = xstrdup (gene_name);
 				}
@@ -343,7 +408,7 @@ clustering (sqlite3_stmt *clustering_stmt, const long eps,
 						}
 
 					dbscan_free (dbscan);
-					dbscan = dbscan_new (xfree);
+					dbscan = dbscan_new ((DestroyNotify) clustering_point_free);
 
 					xfree (chr_prev);
 					xfree (gene_name_prev);
@@ -352,11 +417,10 @@ clustering (sqlite3_stmt *clustering_stmt, const long eps,
 					gene_name_prev = xstrdup (gene_name);
 				}
 
-			aid_alloc = xcalloc (1, sizeof (int));
-			*aid_alloc = aid;
+			cp = clustering_point_new (aid, source_id, qname, mapq, pgmate);
 
 			// Insert a new point
-			dbscan_insert_point (dbscan, astart, aend, aid_alloc);
+			dbscan_insert_point (dbscan, astart, aend, cp);
 		}
 
 	// Run the last clustering - or
@@ -405,25 +469,20 @@ prepare_filter_support_stmt (sqlite3 *db,
 		"WITH\n"
 		"	filter AS (\n"
 		"		SELECT cluster_id, cluster_sid, source_id\n"
-		"		FROM clustering AS c\n"
-		"		INNER JOIN alignment AS a\n"
-		"			ON a.id = c.alignment_id\n"
+		"		FROM clustering\n"
 		"		GROUP BY cluster_id, cluster_sid, source_id\n"
 		"		HAVING COUNT(*) >= $SUPPORT\n"
 		")\n"
 		"SELECT c.cluster_id,\n"
 		"	c.cluster_sid,\n"
-		"	alignment_id,\n"
-		"	pos,\n"
-		"	CASE\n"
-		"		WHEN rlen <= 0\n"
-		"			THEN (pos)\n"
-		"		ELSE\n"
-		"			(pos + rlen - 1)\n"
-		"	END\n"
+		"	c.alignment_id,\n"
+		"	c.start,\n"
+		"	c.end,\n"
+		"	c.source_id,\n"
+		"	c.qname,\n"
+		"	c.mapq,\n"
+		"	c.pgmate\n"
 		"FROM clustering AS c\n"
-		"INNER JOIN alignment AS a\n"
-		"	ON c.alignment_id = a.id\n"
 		"INNER JOIN filter AS f\n"
 		"	USING (cluster_id, cluster_sid, source_id)";
 
@@ -447,7 +506,8 @@ reclustering (sqlite3_stmt *clustering_stmt, const int support,
 	sqlite3_stmt *filter_support_stmt = NULL;
 
 	ClusterFilter *filter_alloc = NULL;
-	int *aid_alloc = NULL;
+	ClusteringPoint *cp = NULL;
+	const char *qname = NULL;
 
 	int cid = 0;
 	int cid_prev = 0;
@@ -458,6 +518,9 @@ reclustering (sqlite3_stmt *clustering_stmt, const int support,
 	int aid = 0;
 	long astart = 0;
 	long aend = 0;
+	int source_id = 0;
+	int mapq = 0;
+	int pgmate = 0;
 	int acm = 0;
 
 	// Prepare filtering support query stmt
@@ -475,16 +538,20 @@ reclustering (sqlite3_stmt *clustering_stmt, const int support,
 
 	while (db_step (filter_support_stmt) == SQLITE_ROW)
 		{
-			cid    = db_column_int   (filter_support_stmt, 0);
-			sid    = db_column_int   (filter_support_stmt, 1);
-			aid    = db_column_int   (filter_support_stmt, 2);
-			astart = db_column_int64 (filter_support_stmt, 3);
-			aend   = db_column_int64 (filter_support_stmt, 4);
+			cid       = db_column_int   (filter_support_stmt, 0);
+			sid       = db_column_int   (filter_support_stmt, 1);
+			aid       = db_column_int   (filter_support_stmt, 2);
+			astart    = db_column_int64 (filter_support_stmt, 3);
+			aend      = db_column_int64 (filter_support_stmt, 4);
+			source_id = db_column_int   (filter_support_stmt, 5);
+			qname     = db_column_text  (filter_support_stmt, 6);
+			mapq      = db_column_int   (filter_support_stmt, 7);
+			pgmate    = db_column_int   (filter_support_stmt, 8);
 
 			// First loop - Init dbscan and cid_prev
 			if (!cid_prev)
 				{
-					dbscan = dbscan_new (xfree);
+					dbscan = dbscan_new ((DestroyNotify) clustering_point_free);
 					cid_prev = cid;
 					sid_prev = sid;
 				}
@@ -511,17 +578,16 @@ reclustering (sqlite3_stmt *clustering_stmt, const int support,
 								acm, cid_prev, sid_prev);
 
 					dbscan_free (dbscan);
-					dbscan = dbscan_new (xfree);
+					dbscan = dbscan_new ((DestroyNotify) clustering_point_free);
 
 					cid_prev = cid;
 					sid_prev = sid;
 				}
 
-			aid_alloc = xcalloc (1, sizeof (int));
-			*aid_alloc = aid;
+			cp = clustering_point_new (aid, source_id, qname, mapq, pgmate);
 
 			// Insert a new point
-			dbscan_insert_point (dbscan, astart, aend, aid_alloc);
+			dbscan_insert_point (dbscan, astart, aend, cp);
 		}
 
 	// Run the last reclustering - or

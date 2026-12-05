@@ -455,8 +455,15 @@ db_create_tables (sqlite3 *db)
 		"	alignment_id INTEGER NOT NULL,\n"
 		"	label INTEGER NOT NULL,\n"
 		"	neighbors INTEGER NOT NULL,\n"
+		"	source_id INTEGER NOT NULL DEFAULT 0,\n"
+		"	qname TEXT NOT NULL DEFAULT '',\n"
+		"	mapq INTEGER NOT NULL DEFAULT 0,\n"
+		"	pgmate INTEGER NOT NULL DEFAULT 0,\n"
+		"	start INTEGER NOT NULL DEFAULT 0,\n"
+		"	end INTEGER NOT NULL DEFAULT 0,\n"
 		"	FOREIGN KEY (cluster_id, cluster_sid) REFERENCES cluster(id, sid),\n"
 		"	FOREIGN KEY (alignment_id) REFERENCES alignment(id),\n"
+		"	FOREIGN KEY (source_id) REFERENCES source(id),\n"
 		"	PRIMARY KEY (cluster_id, cluster_sid, alignment_id));\n"
 		"\n"
 		"DROP TABLE IF EXISTS blacklist;\n"
@@ -913,18 +920,20 @@ db_prepare_clustering_stmt (sqlite3 *db)
 	assert (db != NULL);
 
 	const char sql[] =
-		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors)\n"
-		"VALUES (?1,?2,?3,?4,?5)";
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors,\n"
+		"	source_id,qname,mapq,pgmate,start,end)\n"
+		"VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)";
 
 	return db_prepare (db, sql);
 }
 
 void
 db_insert_clustering (sqlite3_stmt *stmt, int cluster_id, int cluster_sid,
-		int alignment_id, int label, int neighbors)
+		int alignment_id, int label, int neighbors, int source_id,
+		const char *qname, int mapq, int pgmate, long start, long end)
 {
 	log_trace ("Inside %s", __func__);
-	assert (stmt != NULL);
+	assert (stmt != NULL && qname != NULL);
 
 	sqlite3_mutex_enter (sqlite3_db_mutex (sqlite3_db_handle (stmt)));
 
@@ -936,6 +945,12 @@ db_insert_clustering (sqlite3_stmt *stmt, int cluster_id, int cluster_sid,
 	db_bind_int (stmt, 3, alignment_id);
 	db_bind_int (stmt, 4, label);
 	db_bind_int (stmt, 5, neighbors);
+	db_bind_int (stmt, 6, source_id);
+	db_bind_text (stmt, 7, qname);
+	db_bind_int (stmt, 8, mapq);
+	db_bind_int (stmt, 9, pgmate);
+	db_bind_int64 (stmt, 10, start);
+	db_bind_int64 (stmt, 11, end);
 
 	db_step (stmt);
 

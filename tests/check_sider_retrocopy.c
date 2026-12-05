@@ -221,31 +221,31 @@ populate_db (sqlite3 *db)
 		"INSERT INTO overlapping VALUES (19,26,1150,50);\n"
 		"INSERT INTO overlapping VALUES (20,27,2003,47);\n"
 		"INSERT INTO overlapping VALUES (21,27,2000,50);\n"
-		"INSERT INTO clustering VALUES (1,2,1,3,100);\n"
-		"INSERT INTO clustering VALUES (2,2,2,3,100);\n"
-		"INSERT INTO clustering VALUES (3,2,3,3,100);\n"
-		"INSERT INTO clustering VALUES (4,2,4,3,100);\n"
-		"INSERT INTO clustering VALUES (5,2,5,3,100);\n"
-		"INSERT INTO clustering VALUES (6,2,6,3,100);\n"
-		"INSERT INTO clustering VALUES (7,2,7,3,100);\n"
-		"INSERT INTO clustering VALUES (8,2,8,3,100);\n"
-		"INSERT INTO clustering VALUES (9,2,9,3,100);\n"
-		"INSERT INTO clustering VALUES (10,2,10,3,100);\n"
-		"INSERT INTO clustering VALUES (11,2,11,3,100);\n"
-		"INSERT INTO clustering VALUES (12,2,13,3,100);\n"
-		"INSERT INTO clustering VALUES (12,2,14,3,100);\n"
-		"INSERT INTO clustering VALUES (12,2,15,3,100);\n"
-		"INSERT INTO clustering VALUES (12,2,16,3,100);\n"
-		"INSERT INTO clustering VALUES (13,2,17,3,100);\n"
-		"INSERT INTO clustering VALUES (13,2,18,3,100);\n"
-		"INSERT INTO clustering VALUES (13,2,19,3,100);\n"
-		"INSERT INTO clustering VALUES (13,2,20,3,100);\n"
-		"INSERT INTO clustering VALUES (14,2,21,3,100);\n"
-		"INSERT INTO clustering VALUES (14,2,22,3,100);\n"
-		"INSERT INTO clustering VALUES (14,2,23,3,100);\n"
-		"INSERT INTO clustering VALUES (15,2,24,3,100);\n"
-		"INSERT INTO clustering VALUES (15,2,25,3,100);\n"
-		"INSERT INTO clustering VALUES (16,2,28,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,2,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,2,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,2,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (4,2,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (5,2,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (6,2,6,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (7,2,7,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (8,2,8,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (9,2,9,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (10,2,10,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (11,2,11,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (12,2,13,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (12,2,14,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (12,2,15,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (12,2,16,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (13,2,17,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (13,2,18,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (13,2,19,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (13,2,20,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (14,2,21,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (14,2,22,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (14,2,23,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (15,2,24,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (15,2,25,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (16,2,28,3,100);\n"
 		"INSERT INTO cluster VALUES (1,2,'chr10',1,300,'gene1',31);\n"
 		"INSERT INTO cluster VALUES (2,2,'chr11',1,300,'gene2_1',31);\n"
 		"INSERT INTO cluster VALUES (3,2,'chr11',200,500,'gene2_2',31);\n"
@@ -558,17 +558,17 @@ populate_db_edge (sqlite3 *db)
 		"INSERT INTO cluster VALUES (4,1,'chrS',180,260,'geneY',31);\n"
 		"INSERT INTO cluster VALUES (5,1,'chrT',100,200,'geneQ',31);\n"
 		"INSERT INTO cluster VALUES (6,1,'chrS',190,255,'geneX',31);\n"
-		"INSERT INTO clustering VALUES (1,1,1,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,2,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,3,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,4,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,5,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,6,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,7,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,8,3,100);\n"
-		"INSERT INTO clustering VALUES (1,1,9,3,100);\n"
-		"INSERT INTO clustering VALUES (3,1,10,3,100);\n"
-		"INSERT INTO clustering VALUES (5,1,11,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,1,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,2,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,3,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,4,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,5,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,6,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,7,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,8,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,9,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (3,1,10,3,100);\n"
+		"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (5,1,11,3,100);\n"
 		"COMMIT;\n"
 		;
 
@@ -988,13 +988,13 @@ add_fragment (String *sql, int *aid, const long apos, const int clipped,
 	if (in_a)
 		string_concat_printf (sql,
 				"INSERT INTO overlapping VALUES (1,%d,%li,100);\n"
-				"INSERT INTO clustering VALUES (1,1,%d,3,100);\n",
+				"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (1,1,%d,3,100);\n",
 				mate, gpos, flank);
 
 	if (in_b)
 		string_concat_printf (sql,
 				"INSERT INTO overlapping VALUES (2,%d,%li,100);\n"
-				"INSERT INTO clustering VALUES (2,1,%d,3,100);\n",
+				"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (2,1,%d,3,100);\n",
 				mate, gpos, flank);
 }
 
@@ -1177,7 +1177,7 @@ add_flank (String *sql, int *aid, const int cid, const int left,
 					"INSERT INTO alignment VALUES (%d,'f%d',%d,'chr2',%li,60,'100M',100,100,"
 					"'chr1',%li,8,%d,'*','*');\n"
 					"INSERT INTO overlapping VALUES (1,%d,%li,100);\n"
-					"INSERT INTO clustering VALUES (%d,1,%d,3,100);\n",
+					"INSERT INTO clustering (cluster_id,cluster_sid,alignment_id,label,neighbors) VALUES (%d,1,%d,3,100);\n",
 					mate, flank, left ? 145 : 161, gpos, apos,
 					i < 10 ? source : clip_source, mate, gpos, cid, flank);
 		}

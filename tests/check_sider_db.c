@@ -244,7 +244,7 @@ START_TEST (test_db_schema)
 	db_insert_alignment (alignment_stmt, 1, "run1", 99, "chr1", 1, 20,
 			"101M", 101, 101, "chr1", 200, 0, 1, "*", "*");
 	db_insert_overlapping (overlapping_stmt, 1, 1, 1, 101);
-	db_insert_clustering (clustering_stmt, 1, 1, 1, 0, 1);
+	db_insert_clustering (clustering_stmt, 1, 1, 1, 0, 1, 1, "run1", 20, 0, 1, 101);
 	db_insert_cluster (cluster_stmt, 1, 1, "chr1", 1, 101, "PONGA", 1);
 	db_insert_blacklist (blacklist_stmt, 1, "blackponga", "chr1", 1, 200);
 	db_insert_overlapping_blacklist (overlapping_blacklist_stmt, 1, 1, 1, 1, 101);
