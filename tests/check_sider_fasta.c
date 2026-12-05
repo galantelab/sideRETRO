@@ -288,17 +288,26 @@ START_TEST (test_fasta_index_regions)
 
 	create_fasta (fasta_body, fasta_path);
 
-	// Inside chr1, outside chr1 and an absent contig
+	/*
+	* Inside chr1, past its end - cut at its last base, but
+	* kept with the requested key -, beyond its end and an
+	* absent contig
+	*/
 	list_append (regions, fasta_region_new (fasta_id1, 1, 4));
 	list_append (regions, fasta_region_new (fasta_id1, 1, 1000000));
+	list_append (regions, fasta_region_new (fasta_id1, 999999, 1000000));
 	list_append (regions, fasta_region_new ("chrPonga", 1, 4));
 
 	idx = fasta_index_regions (fasta_path, regions, &contig_len);
 
-	ck_assert_int_eq (hash_size (idx), 1);
+	ck_assert_int_eq (hash_size (idx), 2);
 
 	key = fasta_region_key (fasta_id1, 1, 4);
 	ck_assert (hash_lookup (idx, key) != NULL);
+	xfree (key);
+
+	key = fasta_region_key (fasta_id1, 1, 1000000);
+	ck_assert_str_eq (hash_lookup (idx, key), fasta_seq1);
 	xfree (key);
 
 	ck_assert_int_eq (hash_size (contig_len), 3);

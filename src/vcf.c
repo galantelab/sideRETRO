@@ -1314,9 +1314,13 @@ vcf_tsite_repeat (Hash *fidx, const VCFBody *b, TandemRepeat *tr)
 			vcf_tsite_range (site[i], &start, &end);
 			seq = vcf_region_lookup (fidx, b->chr, start, end);
 
-			// Beyond the end of the contig
+			// Not at the reference: The contig is missing, or
+			// shorter than the site
 			if (seq == NULL)
 				continue;
+
+			// The flank may be cut at the end of the contig
+			end = start + strlen (seq) - 1;
 
 			if (tandem_repeat_find (seq, end - start + 1,
 						site[i][0] - VCF_TSITE_MARGIN - start,
@@ -1547,6 +1551,9 @@ vcf_print_primer (FILE *fp, sqlite3_stmt *stmt, Hash *fidx,
 
 			if (seq != NULL)
 				{
+					// The flank may be cut at the end of the contig
+					end = start + strlen (seq) - 1;
+
 					xfprintf (fp, ">" VCF_ID_FMT "_empty %s:%li-%li PG=%s "
 							"FILTER=%s junction=%li\n",
 							b->id, b->chr, start, end,
@@ -1584,6 +1591,9 @@ vcf_print_primer (FILE *fp, sqlite3_stmt *stmt, Hash *fidx,
 
 			if (seq != NULL)
 				{
+					// The flank may be cut at the end of the contig
+					end = start + strlen (seq) - 1;
+
 					xfprintf (fp, ">" VCF_ID_FMT "_right %s:%li-%li PG=%s "
 							"FILTER=%s junction=%zu\n",
 							b->id, b->chr, start, end,

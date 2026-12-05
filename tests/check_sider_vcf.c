@@ -732,7 +732,7 @@ START_TEST (test_vcf_primer)
 	* contig, and no observed sequence. Exons shorter than the
 	* flank at its junction
 	* RTC000003: Only the right breakpoint, at the end of the
-	* contig: The flank is outside it
+	* contig: The flanks are cut at its last base
 	* RTC000004: No breakpoints - nothing to write
 	* RTC000005: Inconsistent breakpoints - no empty allele
 	* RTC000006: Breakpoints with 2 bases between them
@@ -815,7 +815,11 @@ START_TEST (test_vcf_primer)
 		">RTC000006_empty chr1:91-112 PG=geneP FILTER=NoHallmark junction=10\n"
 		"CTAACCTGAGGTAAACCAGGTC\n"
 		">RTC000005_left chr1:141-150 PG=geneP FILTER=TSDOutlier junction=10\n"
-		"CCTAGCCAAGAA\n";
+		"CCTAGCCAAGAA\n"
+		">RTC000003_empty chr1:185-200 PG=geneP FILTER=LowSR;OneBreakpoint;NoHallmark junction=10\n"
+		"GGATATATATTAAAAA\n"
+		">RTC000003_right chr1:195-200 PG=geneP FILTER=LowSR;OneBreakpoint;NoHallmark junction=2\n"
+		"CCTAAAAA\n";
 
 	fd = xmkstemp (db_file);
 	close (fd);
@@ -858,7 +862,7 @@ START_TEST (test_vcf_primer)
 	xfclose (fp);
 
 	ck_assert_str_eq (buf, expected);
-	ck_assert_int_eq (opt.num_primers, 8);
+	ck_assert_int_eq (opt.num_primers, 10);
 
 	xunlink (primer_file);
 
@@ -1158,11 +1162,12 @@ START_TEST (test_vcf_tsite_repeat)
 	populate_db (db);
 
 	/*
-	* chrY (2200 bases) without tandem repeats, but four:
+	* chrY (2200 bases) without tandem repeats, but five:
 	* - CA x 10 from 95 to 114;
 	* - A x 13 from 599 to 611;
 	* - G x 12 from 800 to 811;
-	* - ATTC x 5.25 from 1989 to 2009
+	* - ATTC x 5.25 from 1989 to 2009;
+	* - TC x 7.5 from 2186 to 2200, the end of the contig
 	*/
 	fd = xmkstemp (fasta_file);
 	fp = xfdopen (fd, "w");
@@ -1204,7 +1209,7 @@ START_TEST (test_vcf_tsite_repeat)
 		"AGGAAACGATTCATTCATTCATTCATTCACTTCATTATAGGTCGTGTAGCGCTAGACAGT\n"
 		"CACCTTTAAAGGAAGAATCAGAGGCAAGATCTACGTGGCAGTCTCGTGTTGACGCCTTAG\n"
 		"CCGGTGGCGAACAGTATTGACCTGGCCGATGCTAATATTCTGATTTGGGGTTGATTTGCG\n"
-		"CTTCAGGCGCTAAAGTGGTTTTGAGTAACATGTCCTTTTG\n");
+		"CTTCAGGCGCTAAAGTGGTTTTGAGTCTCTCTCTCTCTCT\n");
 	xfclose (fp);
 
 	VCFOption opt = {
@@ -1250,8 +1255,9 @@ START_TEST (test_vcf_tsite_repeat)
 		{810, 801, ";TSITETR=G:12", 0},
 		// A long deletion: A site at each breakpoint
 		{300, 2000, ";TSITETR=ATTC:21", 0},
-		// The flank goes beyond the end of the contig
-		{2190, 0, NULL, 0},
+		// The flank goes beyond the end of the contig: It
+		// is cut at its last base
+		{2190, 0, ";TSITETR=TC:15", 0},
 		// No breakpoint, no target site
 		{0, 0, NULL, 0}
 	};

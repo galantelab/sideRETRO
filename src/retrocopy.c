@@ -1674,6 +1674,15 @@ exon_seq_load (sqlite3_stmt *exon_stmt, Hash *fidx, const char *gene_name,
 					continue;
 				}
 
+			// Cut at the end of the contig: The annotation is
+			// not of this reference
+			if ((long) strlen (seq) != e->end - e->start + 1)
+				{
+					log_warn ("Exon %d at %s:%li-%li is beyond the end of the contig "
+							"at the reference genome", e->id, chr, e->start, e->end);
+					continue;
+				}
+
 			e->seq = seq;
 			n_exons++;
 		}

@@ -245,6 +245,7 @@ fasta_index_regions (const char *path, const List *regions, Hash **contig_len)
 	char *seq = NULL;
 	long *len_alloc = NULL;
 	long len = 0;
+	long end = 0;
 
 	/*
 	* Read the genome only once and keep just the
@@ -294,7 +295,7 @@ fasta_index_regions (const char *path, const List *regions, Hash **contig_len)
 				{
 					region = list_data (cur);
 
-					if (region->end > (long) entry->sequence->len)
+					if (region->start > (long) entry->sequence->len)
 						{
 							log_warn ("Region %s:%li-%li is outside contig range %zu",
 									region->chr, region->start, region->end,
@@ -302,7 +303,22 @@ fasta_index_regions (const char *path, const List *regions, Hash **contig_len)
 							continue;
 						}
 
-					len = region->end - region->start + 1;
+					/*
+					* A region past the end of the contig is cut at
+					* its last base - short contigs are common in
+					* some genomes. The key is still the requested
+					* region: The caller takes the length of the
+					* sequence
+					*/
+					end = region->end;
+					if (end > (long) entry->sequence->len)
+						{
+							end = entry->sequence->len;
+							log_debug ("Region %s:%li-%li cut at the end of the contig (%li)",
+									region->chr, region->start, region->end, end);
+						}
+
+					len = end - region->start + 1;
 					seq = xcalloc (len + 1, sizeof (char));
 					memcpy (seq, entry->sequence->str + region->start - 1, len);
 					upper (seq);

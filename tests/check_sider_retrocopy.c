@@ -540,6 +540,7 @@ populate_db_edge (sqlite3 *db)
 		"INSERT INTO exon VALUES (23,'geneD2','chrH',4000,4100,'+','g23','e23');\n"
 		"INSERT INTO exon VALUES (24,'geneZ','chrH',5000,5100,'+','g24','e24');\n"
 		"INSERT INTO exon VALUES (25,'geneQ','chrQ',100,200,'+','g25','e25');\n"
+		"INSERT INTO exon VALUES (26,'geneQ','chrG',990,1010,'+','g25','e26');\n"
 		"INSERT INTO alignment VALUES (1,'L1',97,'chrR',931,60,'70M30S',100,70,'chrG',100,2,1,'TTGGGTACTTAACCTTCAGAGTACTAGAGTCACTTGTCAGATTAGTTCTTCTTTGTTATGTTTTGACCTTATCGGAGCGTTGTCCAGTCCTGTTCAAACG','*');\n"
 		"INSERT INTO alignment VALUES (2,'L2',97,'chrR',931,60,'70M30S',100,70,'chrG',100,2,1,'TCACAGGTGCCGGTTTGCCCACAGGGACTAGACAACAACTTTCGCTTCCCCTGACATCCCGTGGAATGTTATCGGAGCGTTGTCCAGTCCTGTTCAAACG','*');\n"
 		"INSERT INTO alignment VALUES (3,'L3',97,'chrR',931,60,'70M30S',100,70,'chrG',100,2,1,'AACCCCCAATCTTACGTGGCCCGCAGCATACTGGCCTCCCTATGTATACACTTTGGTCGGCCCATGGACGCGGAGCGTTGTCCAGTCCTGTTCAAACGCC','*');\n"
@@ -739,7 +740,8 @@ START_TEST (test_retrocopy_edge)
 	* RTC 2 (chrS): geneX (two clusters) and geneY overlap: No single
 	* parental gene
 	* RTC 3 (chrS): geneZ, at the same window, sorted after them
-	* RTC 4 (chrT): geneQ, whose exon is absent from the reference
+	* RTC 4 (chrT): geneQ, whose exons are absent from the reference -
+	* one at a missing contig, the other beyond the end of chrG
 	*/
 	retrocopy (retrocopy_stmt, cluster_merging_stmt, junction_stmt,
 			insertion_stmt, evidence_stmt, fasta_file, 1,

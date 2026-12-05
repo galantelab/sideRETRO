@@ -624,7 +624,8 @@ Some notes:
 
 - Each flank has 200 bases by default (option ``-f``,
   ``--primer-flank``). The flank of an exon-exon junction never goes
-  beyond its exon, so it may be shorter.
+  beyond its exon, and no flank goes beyond the contig, so it may be
+  shorter.
 - The ``_empty``, ``_left`` and ``_right`` records are at the
   **forward strand of the reference**. The exon-exon junctions are at
   the **strand of the parental gene** (mRNA sense).
