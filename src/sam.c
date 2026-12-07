@@ -18,6 +18,8 @@
 
 #include <htslib/hts.h>
 #include <htslib/hfile.h>
+#include <htslib/bgzf.h>
+#include <htslib/cram.h>
 #include <htslib/kstring.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -666,13 +668,45 @@ sam_warn_cram_reference_index (const char *cram_reference)
 }
 
 /*
- * Why reading an alignment from 'fp' failed: A CRAM
- * may also have no reference, or another one
+ * The stream under the samFile 'fp': BGZF for a BAM or a
+ * compressed SAM, cram_fd for a CRAM - as hts_hfile of
+ * htslib, which is not exported
+ */
+static hFILE *
+sam_hfile (samFile *fp)
+{
+	switch (hts_get_format (fp)->format)
+		{
+		case cram:
+			return cram_fd_get_fp (fp->fp.cram);
+		case bam:
+			return fp->fp.bgzf->fp;
+		case sam:
+			return hts_get_format (fp)->compression != no_compression
+				? fp->fp.bgzf->fp
+				: fp->fp.hfile;
+		default: // LCOV_EXCL_LINE: Only SAM, BAM and CRAM are opened
+			return NULL; // LCOV_EXCL_LINE
+		}
+}
+
+/*
+ * Why reading an alignment from 'fp' failed: The stream
+ * failed - as a remote file whose connection dropped,
+ * even after the retries of htslib - or the file is
+ * corrupt. A CRAM may also have no reference, or
+ * another one
  */
 const char *
 sam_read_error (samFile *fp)
 {
 	assert (fp != NULL);
+
+	hFILE *hfp = NULL;
+
+	hfp = sam_hfile (fp);
+	if (hfp != NULL && herrno (hfp))
+		return strerror (herrno (hfp));
 
 	return hts_get_format (fp)->format == cram
 		? "The file is corrupt or truncated, or the CRAM reference "

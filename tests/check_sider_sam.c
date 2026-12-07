@@ -32,6 +32,7 @@
 #include "../src/utils.h"
 #include "../src/wrapper.h"
 #include "../src/sam.h"
+#include "../src/str.h"
 #include <htslib/faidx.h>
 #include <htslib/bgzf.h>
 #include <zlib.h>
@@ -342,10 +343,13 @@ END_TEST
  * reads a remote file - serving the files at 'dir'.
  * Its port at 'port'. Python's http.server has no ranges.
  * A file 'x.status' with 'code n' answers 'code' to the
- * next n requests of 'x' (n = -1: always)
+ * next n requests of 'x' (n = -1: always). A file 'x.drop'
+ * with 'n k' drops the connection of the k-th request of
+ * 'x' after n bytes - a while after, as a real one - and
+ * answers 503 to the next ones
  */
 static const char http_server_py[] =
-		"import http.server, os, re\n"
+		"import http.server, os, re, time\n"
 		"class H(http.server.SimpleHTTPRequestHandler):\n"
 		"    def log_message(self, *args):\n"
 		"        pass\n"
@@ -361,6 +365,9 @@ static const char http_server_py[] =
 		"                return None\n"
 		"        if not os.path.isfile(path):\n"
 		"            self.send_error(404)\n"
+		"            return None\n"
+		"        if os.path.isfile(path + '.drop') and open(path + '.drop').read().split()[1] == '0':\n"
+		"            self.send_error(503)\n"
 		"            return None\n"
 		"        f = open(path, 'rb')\n"
 		"        size = os.fstat(f.fileno()).st_size\n"
@@ -387,6 +394,17 @@ static const char http_server_py[] =
 		"        self.remaining = end - start + 1\n"
 		"        return f\n"
 		"    def copyfile(self, src, dst):\n"
+		"        drop = self.translate_path(self.path) + '.drop'\n"
+		"        if os.path.isfile(drop):\n"
+		"            n, k = open(drop).read().split()\n"
+		"            if k == '1':\n"
+		"                open(drop, 'w').write('%s 0' % n)\n"
+		"                dst.write(src.read(min(self.remaining, int(n))))\n"
+		"                dst.flush()\n"
+		"                time.sleep(0.5)\n"
+		"                self.close_connection = True\n"
+		"                return\n"
+		"            open(drop, 'w').write('%s %d' % (n, int(k) - 1))\n"
 		"        dst.write(src.read(self.remaining))\n"
 		"server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)\n"
 		"print(server.server_address[1], flush=True)\n"
@@ -1474,6 +1492,126 @@ START_TEST (test_sam_check_cram_reference)
 }
 END_TEST
 
+/*
+ * A remote file whose connection drops in the middle of
+ * the alignments, without the retries of htslib: The
+ * reason is the failure of the stream - and not a CRAM
+ * reference
+ */
+START_TEST (test_sam_read_error_dropped)
+{
+	const char bases[] = "ACGT";
+	const char *modes[] = {"w", "wb", "wc", "wz"};
+	const char *names[] = {"x.sam", "x.bam", "x.cram", "x.sam.gz"};
+	// The request that reads the alignments: A BAM is
+	// read again after its EOF block is checked
+	const int requests[] = {1, 3, 1, 1};
+	char root[] = "/tmp/ponga_drop-XXXXXX";
+	char seq[101];
+	String *sam_text = NULL;
+	char *path = NULL;
+	char *url = NULL;
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	FILE *out = NULL;
+	struct stat st;
+	unsigned seed = 7;
+	pid_t pid = 0;
+	int port = 0;
+	int rc = 0;
+	int i = 0;
+	int j = 0;
+
+	/*
+	* One retry of htslib, which fails: Without any, htslib
+	* drops the data read, but not yet returned, when the
+	* transfer fails
+	*/
+	setenv ("HTS_RETRY_MAX", "1", 1);
+	setenv ("HTS_RETRY_DELAY", "10", 1);
+	setenv ("SIDER_RETRY_DELAY", "10", 1);
+
+	ck_assert_ptr_nonnull (mkdtemp (root));
+
+	// Random bases: Hardly compressed
+	sam_text = string_new ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100000\n");
+	for (i = 0; i < 3000; i++)
+		{
+			for (j = 0; j < 100; j++)
+				{
+					seed = seed * 1103515245 + 12345;
+					seq[j] = bases[(seed >> 16) & 3];
+				}
+			seq[100] = '\0';
+			string_concat_printf (sam_text, "r%d\t0\tchr1\t%d\t60\t100M\t*\t0\t0\t%s\t*\n",
+					i, i * 30 + 1, seq);
+		}
+
+	// Each one drops after 80% of its bytes - past the first
+	// BGZF block, read to open it: Except the
+	// compressed SAM, which htslib reads ahead to open
+	for (i = 0; i < 4; i++)
+		{
+			xasprintf (&path, "%s/%s", root, names[i]);
+			write_alignments (sam_text->str, path, modes[i]);
+			ck_assert_int_eq (stat (path, &st), 0);
+			xfree (path);
+
+			xasprintf (&path, "%s/%s.drop", root, names[i]);
+			out = xfopen (path, "w");
+			xfprintf (out, "%ld %d", (long) st.st_size * 4 / 5, requests[i]);
+			xfclose (out);
+			xfree (path);
+		}
+
+	pid = start_http_server (root, &port);
+
+	for (i = 0; i < 3; i++)
+		{
+			xasprintf (&url, "http://127.0.0.1:%d/%s", port, names[i]);
+
+			fp = sam_open_header (url, NULL, 0, &hdr);
+			ck_assert_msg (fp != NULL, "'%s': %s", url, strerror (errno));
+
+			ck_assert_int_lt (read_all (fp, hdr, &rc), 3000);
+			ck_assert_msg (rc < -1, "'%s': rc %d", url, rc);
+			ck_assert_msg (strcmp (sam_read_error (fp), strerror (EIO)) == 0,
+					"'%s': %s", url, sam_read_error (fp));
+
+			bam_hdr_destroy (hdr);
+			sam_close (fp);
+			xfree (url);
+		}
+
+	kill (pid, SIGTERM);
+	waitpid (pid, NULL, 0);
+
+	/*
+	* A local compressed SAM, truncated: Nothing failed at
+	* the stream - the file is corrupt
+	*/
+	xasprintf (&path, "%s/x.sam.gz", root);
+	ck_assert_int_eq (truncate (path, st.st_size * 4 / 5), 0);
+	fp = sam_open_header (path, NULL, 0, &hdr);
+	ck_assert_ptr_nonnull (fp);
+	read_all (fp, hdr, &rc);
+	ck_assert_int_lt (rc, -1);
+	ck_assert_str_eq (sam_read_error (fp), "The file is corrupt or truncated");
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+	xfree (path);
+
+	unsetenv ("HTS_RETRY_MAX");
+	unsetenv ("HTS_RETRY_DELAY");
+	unsetenv ("SIDER_RETRY_DELAY");
+
+	string_free (sam_text, 1);
+	xasprintf (&path, "rm -rf %s", root);
+	ck_assert_int_eq (system (path), 0);
+	xfree (path);
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
@@ -1481,6 +1619,7 @@ make_sam_suite (void)
 	TCase *tc_core;
 	TCase *tc_write;
 	TCase *tc_retry;
+	TCase *tc_dropped;
 	TCase *tc_abort;
 	TCase *tc_abort_ref;
 
@@ -1510,6 +1649,18 @@ make_sam_suite (void)
 	tcase_add_test (tc_retry, test_sam_open_header_retry);
 	tcase_add_test (tc_retry, test_sam_check_cram_reference);
 	suite_add_tcase (s, tc_retry);
+
+	/*
+	* A dropped connection: htslib (bgzf_close, 1.25) does not
+	* release the input stream when hclose reports the failure
+	* - a leak that is not ours (CK_EXCLUDE_TAGS=htslib-leak)
+	*/
+	tc_dropped = tcase_create ("Dropped");
+	tcase_set_timeout (tc_dropped, 60);
+	tcase_set_tags (tc_dropped, "htslib-leak");
+
+	tcase_add_test (tc_dropped, test_sam_read_error_dropped);
+	suite_add_tcase (s, tc_dropped);
 
 	/*
 	* Write failures: htslib (bgzf_close, 1.9 to 1.25) does not release
