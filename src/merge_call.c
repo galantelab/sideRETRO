@@ -591,7 +591,8 @@ print_usage (FILE *fp)
 		"   -Q, --phred-quality        Minimum mapping quality (MAPQ) of the reads\n"
 		"                              supporting the reference allele [default:\"%d\"]\n"
 		"   -R, --cram-reference       FASTA file of the reference genome of the CRAM\n"
-		"                              files, with its index '.fai': The same one of\n"
+		"                              files, with its index '.fai' - and '.gzi', if\n"
+		"                              compressed by bgzip: The same one of\n"
 		"                              'process-sample'. Without it, the reference is\n"
 		"                              looked for by the environment variables\n"
 		"                              REF_PATH and REF_CACHE, or by the tag 'UR' of\n"
@@ -951,6 +952,7 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 static int
 merge_call_validate (MergeCall *mc)
 {
+	char *reason = NULL;
 	int rc = EXIT_SUCCESS;
 	int i = 0;
 
@@ -966,19 +968,31 @@ merge_call_validate (MergeCall *mc)
 
 	// The reference of the CRAM files: Before the
 	// alignment files of the databases
-	if (mc->cram_reference != NULL && !is_url (mc->cram_reference))
+	if (mc->cram_reference != NULL)
 		{
-			if (!exists (mc->cram_reference))
+			if (!is_url (mc->cram_reference))
 				{
-					fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
-							PACKAGE, mc->cram_reference);
-					rc = EXIT_FAILURE; goto Exit;
+					if (!exists (mc->cram_reference))
+						{
+							fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
+									PACKAGE, mc->cram_reference);
+							rc = EXIT_FAILURE; goto Exit;
+						}
+
+					if (!fasta_check_format (mc->cram_reference))
+						{
+							fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
+									PACKAGE, mc->cram_reference);
+							rc = EXIT_FAILURE; goto Exit;
+						}
 				}
 
-			if (!fasta_check_format (mc->cram_reference))
+			// gzip, or a remote FASTA without its index
+			reason = sam_check_cram_reference (mc->cram_reference);
+			if (reason != NULL)
 				{
-					fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
-							PACKAGE, mc->cram_reference);
+					fprintf (stderr, "%s: --cram-reference '%s': %s\n",
+							PACKAGE, mc->cram_reference, reason);
 					rc = EXIT_FAILURE; goto Exit;
 				}
 		}
@@ -1191,6 +1205,7 @@ merge_call_validate (MergeCall *mc)
 			mc->log_level, mc->silent, 1);
 
 Exit:
+	xfree (reason);
 	return rc;
 }
 

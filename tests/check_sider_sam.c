@@ -34,6 +34,8 @@
 #include "../src/sam.h"
 #include <htslib/faidx.h>
 #include <htslib/bgzf.h>
+#include <zlib.h>
+#include <htslib/bgzf.h>
 
 static const char *sam_str =
 	"@SQ\tSN:PONGA\tLN:520052\n"
@@ -1296,6 +1298,182 @@ START_TEST (test_sam_open_header_retry)
 }
 END_TEST
 
+/*
+ * A copy of the file 'in' at 'out', compressed by bgzip
+ * - or by gzip
+ */
+static void
+compress_file (const char *in, const char *out, int is_bgzf)
+{
+	char buf[BUFSIZ];
+	FILE *fp = NULL;
+	BGZF *bgzf = NULL;
+	gzFile gz = NULL;
+	size_t n = 0;
+
+	fp = xfopen (in, "r");
+
+	if (is_bgzf)
+		{
+			bgzf = bgzf_open (out, "w");
+			ck_assert_ptr_nonnull (bgzf);
+		}
+	else
+		{
+			gz = gzopen (out, "w");
+			ck_assert_ptr_nonnull (gz);
+		}
+
+	while ((n = fread (buf, 1, sizeof (buf), fp)) > 0)
+		{
+			if (is_bgzf)
+				ck_assert_int_eq (bgzf_write (bgzf, buf, n), n);
+			else
+				ck_assert_int_eq (gzwrite (gz, buf, n), n);
+		}
+
+	xfclose (fp);
+
+	if (is_bgzf)
+		ck_assert_int_eq (bgzf_close (bgzf), 0);
+	else
+		ck_assert_int_eq (gzclose (gz), Z_OK);
+}
+
+// The reason of sam_check_cram_reference starts with 'prefix' - or NULL
+static void
+assert_reference_reason (const char *path, const char *prefix)
+{
+	char *reason = NULL;
+
+	reason = sam_check_cram_reference (path);
+
+	if (prefix == NULL)
+		ck_assert_msg (reason == NULL, "'%s': %s", path, reason);
+	else
+		ck_assert_msg (reason != NULL && strncmp (reason, prefix, strlen (prefix)) == 0,
+				"'%s': '%s' does not start with '%s'", path, reason, prefix);
+
+	xfree (reason);
+}
+
+/*
+ * The CRAM reference as htslib reads it: Plain or
+ * compressed by bgzip, and not by gzip. A remote one
+ * needs its indexes beside it, tried again after a
+ * busy server
+ */
+START_TEST (test_sam_check_cram_reference)
+{
+	const char *sam_text =
+		"@SQ\tSN:chr1\tLN:1000\n"
+		"@SQ\tSN:chr2\tLN:1000\n";
+
+	char sam_file[] = "/tmp/ponga_ref_sam-XXXXXX";
+	char root[] = "/tmp/ponga_ref-XXXXXX";
+	const char *dirs[] = {"noidx", "nogzi", "busy", "always"};
+	char *ref = NULL;
+	char *path = NULL;
+	char *url = NULL;
+	FILE *out = NULL;
+	pid_t pid = 0;
+	int port = 0;
+	int i = 0;
+
+	setenv ("HTS_RETRY_MAX", "0", 1);
+	setenv ("SIDER_RETRY_DELAY", "10", 1);
+
+	ck_assert_ptr_nonnull (mkdtemp (root));
+
+	out = xfdopen (xmkstemp (sam_file), "w");
+	xfprintf (out, "%s", sam_text);
+	xfclose (out);
+
+#define PATH(fmt) (xfree (path), xasprintf (&path, "%s/" fmt, root), path)
+
+	// ref.fa, bgz.fa.gz and gz.fa.gz: All with their indexes
+	xasprintf (&ref, "%s/ref.fa", root);
+	write_cram_reference (sam_file, ref, 1000, 7);
+	compress_file (ref, PATH ("bgz.fa.gz"), 1);
+	ck_assert_int_eq (fai_build (path), 0);
+	compress_file (ref, PATH ("gz.fa.gz"), 0);
+
+	for (i = 0; i < 4; i++)
+		{
+			xfree (url);
+			xasprintf (&url, "%s/%s", root, dirs[i]);
+			mkdir_p (url);
+		}
+
+	// Without the index '.fai' - or '.gzi'
+	write_cram_reference (sam_file, PATH ("noidx/ref.fa"), 1000, 7);
+	xunlink (PATH ("noidx/ref.fa.fai"));
+	compress_file (ref, PATH ("nogzi/bgz.fa.gz"), 1);
+	ck_assert_int_eq (fai_build (path), 0);
+	xunlink (PATH ("nogzi/bgz.fa.gz.gzi"));
+
+	// The reference and its index busy once - or always
+	write_cram_reference (sam_file, PATH ("busy/ref.fa"), 1000, 7);
+	write_status (root, "busy/ref.fa", "503 1");
+	write_status (root, "busy/ref.fa.fai", "503 1");
+	write_cram_reference (sam_file, PATH ("always/ref.fa"), 1000, 7);
+	write_status (root, "always/ref.fa.fai", "503 -1");
+
+	// Local: The indexes are created by htslib, if missing
+	assert_reference_reason (ref, NULL);
+	assert_reference_reason (PATH ("bgz.fa.gz"), NULL);
+	assert_reference_reason (PATH ("noidx/ref.fa"), NULL);
+	assert_reference_reason (PATH ("nogzi/bgz.fa.gz"), NULL);
+	assert_reference_reason (PATH ("gz.fa.gz"), "Compressed by gzip");
+	assert_reference_reason (PATH ("ponga.fa"), "Failed to read it");
+
+	// Opened, but not read: A directory
+	assert_reference_reason (root, "Failed to read it: Is a directory");
+
+	// Warned, and not created
+	sam_warn_cram_reference_index (PATH ("nogzi/bgz.fa.gz"));
+	sam_warn_cram_reference_index (PATH ("noidx/ref.fa"));
+	sam_warn_cram_reference_index (PATH ("ponga.fa"));
+	sam_warn_cram_reference_index (NULL);
+	ck_assert_int_eq (exists (PATH ("nogzi/bgz.fa.gz.gzi")), 0);
+	ck_assert_int_eq (exists (PATH ("noidx/ref.fa.fai")), 0);
+
+	pid = start_http_server (root, &port);
+
+#define URL(fmt) (xfree (url), xasprintf (&url, "http://127.0.0.1:%d/" fmt, port), url)
+
+	assert_reference_reason (URL ("ref.fa"), NULL);
+	assert_reference_reason (URL ("bgz.fa.gz"), NULL);
+	assert_reference_reason (URL ("busy/ref.fa"), NULL);
+	assert_reference_reason (URL ("gz.fa.gz"), "Compressed by gzip");
+	assert_reference_reason (URL ("ref.fa.fai"), "Not a FASTA file");
+	assert_reference_reason (URL ("ponga.fa"), "Failed to read it");
+	assert_reference_reason (URL ("noidx/ref.fa"), "No index");
+	assert_reference_reason (URL ("nogzi/bgz.fa.gz"), "No index");
+	assert_reference_reason (URL ("always/ref.fa"), "Failed to read its index");
+
+	// A remote reference is not warned
+	sam_warn_cram_reference_index (URL ("noidx/ref.fa"));
+
+	kill (pid, SIGTERM);
+	waitpid (pid, NULL, 0);
+
+#undef URL
+#undef PATH
+
+	unsetenv ("HTS_RETRY_MAX");
+	unsetenv ("SIDER_RETRY_DELAY");
+
+	xunlink (sam_file);
+	xfree (ref);
+	xfree (path);
+	xasprintf (&path, "rm -rf %s", root);
+	ck_assert_int_eq (system (path), 0);
+	xfree (path);
+	xfree (url);
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
@@ -1330,6 +1508,7 @@ make_sam_suite (void)
 	tcase_set_timeout (tc_retry, 60);
 
 	tcase_add_test (tc_retry, test_sam_open_header_retry);
+	tcase_add_test (tc_retry, test_sam_check_cram_reference);
 	suite_add_tcase (s, tc_retry);
 
 	/*

@@ -26,6 +26,7 @@ Each case runs sider with some arguments and checks the exit code
 and that some texts are present at its output (stdout and stderr).
 """
 
+import gzip
 import http.server
 import os
 import re
@@ -288,6 +289,12 @@ def cases(t, sim):
           rc=FAIL, expect=["--cram-reference 'ponga.fa': No such file"])
     t.run('ps: cram-reference not FASTA', ps + ann + ['-R', P('genes.gtf')] + sam,
           rc=FAIL, expect=["--cram-reference '%s': Not a FASTA file" % P('genes.gtf')])
+    # htslib reads the reference by parts: bgzip, and not gzip
+    with open(P('ref.fa'), 'rb') as fi, gzip.open(P('gzip.fa.gz'), 'wb') as fo:
+        fo.write(fi.read())
+    t.run('ps: cram-reference compressed by gzip', ps + ann + ['-R', P('gzip.fa.gz')] + sam,
+          rc=FAIL, expect=["--cram-reference '%s': Compressed by gzip: htslib needs it "
+                           "compressed by bgzip, or not compressed" % P('gzip.fa.gz')])
     # Header-only CRAM files: Their @SQ tell where the reference is
     noref = {'REF_PATH': '', 'REF_CACHE': ''}
     sq = '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000'
@@ -485,6 +492,8 @@ def cases(t, sim):
           expect=["--cram-reference 'ponga.fa': No such file"])
     t.run('mc: cram-reference not FASTA', mc + ['-R', P('genes.gtf')] + db, rc=FAIL,
           expect=["--cram-reference '%s': Not a FASTA file" % P('genes.gtf')])
+    t.run('mc: cram-reference compressed by gzip', mc + ['-R', P('gzip.fa.gz')] + db,
+          rc=FAIL, expect=["--cram-reference '%s': Compressed by gzip" % P('gzip.fa.gz')])
     t.run('mc: help, cram-reference', mc + ['-h'], expect=['-R, --cram-reference'])
     t.run('mc: cache-size', mc + ['-c', '1'] + db, rc=FAIL,
           expect=['--cache-size must be'])
@@ -712,6 +721,13 @@ def cases(t, sim):
                       "index: Device or resource busy" % (busy, P('busy.db')),
                       "Failed to read '%s.csi': Device or resource busy: Try again "
                       "in 0.1s (4/4)" % busy])
+        # A remote reference: htslib cannot create its index there
+        shutil.copy(P('ref.fa'), os.path.join(www, 'ref.fa'))
+        ref_url = url.replace('remote.sam', 'ref.fa')
+        t.run('remote: merge-call, cram-reference without index',
+              mc + ['-o', P('mc_ref_url'), '-R', ref_url, P('ps_url3/out.db')],
+              rc=FAIL, expect=["--cram-reference '%s': No index '%s.fai': htslib "
+                               "cannot create it beside a remote FASTA" % (ref_url, ref_url)])
         t.run('remote: alignment URL not found',
               ps + ann + ['-o', P('ps_url2'), url + '.missing'], rc=FAIL,
               expect=["alignment file '%s.missing': No such file or directory" % url])

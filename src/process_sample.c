@@ -441,10 +441,11 @@ print_usage (FILE *fp)
 		"\n"
 		"CRAM Options:\n"
 		"   -R, --cram-reference    FASTA file of the reference genome of the CRAM\n"
-		"                           files, with its index '.fai'. Without it, the\n"
-		"                           reference is looked for by the environment\n"
-		"                           variables REF_PATH and REF_CACHE, or by the\n"
-		"                           tag 'UR' of the CRAM header (a local file).\n"
+		"                           files, with its index '.fai' - and '.gzi', if\n"
+		"                           compressed by bgzip. Without it, the reference\n"
+		"                           is looked for by the environment variables\n"
+		"                           REF_PATH and REF_CACHE, or by the tag 'UR' of\n"
+		"                           the CRAM header (a local file).\n"
 		"                           SAM and BAM files do not need it\n"
 		"\n"
 		"Annotation Options:\n"
@@ -569,6 +570,7 @@ process_sample_validate (ProcessSample *ps)
 	char *data = NULL;
 	char **names = NULL;
 	char *header_md5 = NULL;
+	char *reason = NULL;
 	samFile *fp = NULL;
 	bam_hdr_t *hdr = NULL;
 	int format = 0;
@@ -590,19 +592,31 @@ process_sample_validate (ProcessSample *ps)
 		}
 
 	// The reference of the CRAM files
-	if (ps->cram_reference != NULL && !is_url (ps->cram_reference))
+	if (ps->cram_reference != NULL)
 		{
-			if (!exists (ps->cram_reference))
+			if (!is_url (ps->cram_reference))
 				{
-					fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
-							PACKAGE, ps->cram_reference);
-					rc = EXIT_FAILURE; goto Exit;
+					if (!exists (ps->cram_reference))
+						{
+							fprintf (stderr, "%s: --cram-reference '%s': No such file\n",
+									PACKAGE, ps->cram_reference);
+							rc = EXIT_FAILURE; goto Exit;
+						}
+
+					if (!fasta_check_format (ps->cram_reference))
+						{
+							fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
+									PACKAGE, ps->cram_reference);
+							rc = EXIT_FAILURE; goto Exit;
+						}
 				}
 
-			if (!fasta_check_format (ps->cram_reference))
+			// gzip, or a remote FASTA without its index
+			reason = sam_check_cram_reference (ps->cram_reference);
+			if (reason != NULL)
 				{
-					fprintf (stderr, "%s: --cram-reference '%s': Not a FASTA file\n",
-							PACKAGE, ps->cram_reference);
+					fprintf (stderr, "%s: --cram-reference '%s': %s\n",
+							PACKAGE, ps->cram_reference, reason);
 					rc = EXIT_FAILURE; goto Exit;
 				}
 		}
@@ -834,6 +848,7 @@ process_sample_validate (ProcessSample *ps)
 			ps->silent, 1);
 
 Exit:
+	xfree (reason);
 	xfree (data);
 	return rc;
 }

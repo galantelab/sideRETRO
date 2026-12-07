@@ -192,7 +192,8 @@ URLs (see :ref:`Remote alignment files <remote>`). Besides the
      - Default
    * - ``-R``, ``--cram-reference``
      - FASTA file of the reference genome of the CRAM files, with its index
-       (``.fai``). SAM and BAM files do not need it. See
+       (``.fai``) - plain or compressed by bgzip (and ``.gzi``), local or
+       remote. SAM and BAM files do not need it. See
        :ref:`Dealing with CRAM format <cram>`
      - none
 
@@ -760,6 +761,22 @@ were aligned to - with all its contigs, as the decoys and the alternative ones.
 
 Without the index :file:`.fai`, **htslib** creates it beside the FASTA - which
 needs write access there, as a warning reminds.
+
+The reference may be compressed by **bgzip**, and not by **gzip**: **htslib**
+reads only the parts of the reference it needs, which a file compressed by
+**gzip** does not allow - **sideRETRO** stops before running. A FASTA
+compressed by **bgzip** has two indexes, :file:`.fai` and :file:`.gzi`:
+
+.. code-block:: sh
+
+   # A FASTA compressed by gzip: Compress it again by bgzip
+   gunzip -c hg38.fa.gz | bgzip > hg38.bgz.fa.gz
+
+   # Its indexes: hg38.bgz.fa.gz.fai and hg38.bgz.fa.gz.gzi
+   samtools faidx hg38.bgz.fa.gz
+
+The reference may also be remote, as a URL - with its indexes beside it, since
+**htslib** cannot create them there: **sideRETRO** checks them before running.
 
 With a cache
 ------------

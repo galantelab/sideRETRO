@@ -507,24 +507,162 @@ sam_set_cram_reference (samFile *fp, const char *path,
 }
 
 /*
- * Without its index '.fai', htslib creates it beside
- * the FASTA: It fails without write access there
+ * The format of the CRAM reference 'path' into 'fmt',
+ * tried again as a remote file: 0 - or -1 with errno
+ */
+static int
+detect_reference (const char *path, htsFormat *fmt)
+{
+	hFILE *fp = NULL;
+	int attempt = 0;
+	int errnum = 0;
+	int rc = 0;
+
+	do
+		{
+			errno = 0;
+			fp = hopen (path, "r");
+		}
+	while (fp == NULL && retry_remote (path, attempt++, errno));
+
+	if (fp == NULL)
+		return -1;
+
+	rc = hts_detect_format2 (fp, path, fmt);
+	errnum = errno ? errno : EIO;
+
+	hclose_abruptly (fp);
+
+	if (rc < 0)
+		{
+			errno = errnum;
+			return -1;
+		}
+
+	return 0;
+}
+
+/*
+ * The remote 'path' exists: 1, 0 if missing - or -1
+ * with errno, if it failed to be read
+ */
+static int
+remote_exists (const char *path)
+{
+	hFILE *fp = NULL;
+	int attempt = 0;
+
+	do
+		{
+			errno = 0;
+			fp = hopen (path, "r");
+		}
+	while (fp == NULL && retry_remote (path, attempt++, errno));
+
+	if (fp != NULL)
+		{
+			hclose_abruptly (fp);
+			return 1;
+		}
+
+	return is_missing (errno) ? 0 : -1;
+}
+
+/*
+ * htslib reads the CRAM reference 'path' by parts: A
+ * FASTA, plain or compressed by bgzip - and not by gzip,
+ * which cannot be read by parts. A remote one needs its
+ * index '.fai' beside it - and '.gzi', if compressed:
+ * htslib cannot create them there. NULL - or why it
+ * fails, to be freed
+ */
+char *
+sam_check_cram_reference (const char *path)
+{
+	assert (path != NULL);
+
+	htsFormat fmt = {0};
+	char *reason = NULL;
+	char *index = NULL;
+	const char *exts[] = {".fai", ".gzi"};
+	int found = 0;
+	int i = 0;
+
+	if (detect_reference (path, &fmt) < 0)
+		{
+			xasprintf (&reason, "Failed to read it: %s", strerror (errno));
+			goto RET;
+		}
+
+	if (fmt.compression == gzip)
+		{
+			xasprintf (&reason, "Compressed by gzip: htslib needs it "
+					"compressed by bgzip, or not compressed");
+			goto RET;
+		}
+
+	// A local FASTA was checked by fasta_check_format
+	if (!is_url (path))
+		goto RET;
+
+	if (fmt.format != fasta_format)
+		{
+			xasprintf (&reason, "Not a FASTA file");
+			goto RET;
+		}
+
+	for (i = 0; i < (fmt.compression == bgzf ? 2 : 1); i++)
+		{
+			xasprintf (&index, "%s%s", path, exts[i]);
+			found = remote_exists (index);
+
+			if (found == 0)
+				xasprintf (&reason, "No index '%s': htslib cannot create "
+						"it beside a remote FASTA", index);
+			else if (found < 0)
+				xasprintf (&reason, "Failed to read its index '%s': %s",
+						index, strerror (errno));
+
+			xfree (index);
+
+			if (reason != NULL)
+				break;
+		}
+
+RET:
+	return reason;
+}
+
+/*
+ * Without its index '.fai' - and '.gzi', if compressed
+ * by bgzip - htslib creates it beside the FASTA: It
+ * fails without write access there
  */
 void
 sam_warn_cram_reference_index (const char *cram_reference)
 {
-	char *fai = NULL;
+	htsFormat fmt = {0};
+	char *index = NULL;
+	const char *exts[] = {".fai", ".gzi"};
+	int n = 1;
+	int i = 0;
 
 	if (cram_reference == NULL || is_url (cram_reference))
 		return;
 
-	xasprintf (&fai, "%s.fai", cram_reference);
+	if (detect_reference (cram_reference, &fmt) == 0 && fmt.compression == bgzf)
+		n = 2;
 
-	if (!exists (fai))
-		log_warn ("--cram-reference '%s' has no index '%s': htslib creates it "
-				"beside the FASTA, which needs write access there", cram_reference, fai);
+	for (i = 0; i < n; i++)
+		{
+			xasprintf (&index, "%s%s", cram_reference, exts[i]);
 
-	xfree (fai);
+			if (!exists (index))
+				log_warn ("--cram-reference '%s' has no index '%s': htslib creates it "
+						"beside the FASTA, which needs write access there", cram_reference, index);
+
+			xfree (index);
+		}
 }
 
 /*
