@@ -66,26 +66,13 @@ typedef struct _AbnormalFilter AbnormalFilter;
 static void
 abnormal_filter_open (AbnormalFilter *argf)
 {
-	// Open SAM/BAM/CRAM file
-	argf->in = sam_open (argf->sam_file, "rb");
+	// Open SAM/BAM/CRAM file and get the header, with the
+	// reference to decode a CRAM and the spare threads to
+	// decompress BAM/CRAM
+	argf->in = sam_open_header (argf->sam_file, argf->cram_reference,
+			argf->hts_threads, &argf->hdr);
 	if (argf->in == NULL)
-		log_errno_fatal ("Failed to open '%s' for reading",
-				argf->sam_file);
-
-	// The reference to decode a CRAM
-	sam_set_cram_reference (argf->in, argf->sam_file,
-			argf->cram_reference);
-
-	// Use the spare threads to decompress BAM/CRAM
-	if (argf->hts_threads > 0
-			&& hts_set_threads (argf->in, argf->hts_threads) < 0)
-		log_error ("Failed to set %d decompression threads for '%s'",
-				argf->hts_threads, argf->sam_file);
-
-	// Get the header
-	argf->hdr = sam_hdr_read (argf->in);
-	if (argf->hdr == NULL)
-		log_fatal ("Failed to read sam header from '%s'",
+		log_errno_fatal ("Failed to read the header of '%s'",
 				argf->sam_file);
 }
 

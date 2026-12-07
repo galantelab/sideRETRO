@@ -913,18 +913,11 @@ zygosity (ZygosityData *zd)
 
 	Hash *chr_tid = NULL;
 
-	// Open BAM file for reading
-	fp = sam_open (zd->path, "rb");
+	// Open the alignment file and read its header, with the
+	// reference to decode a CRAM: Checked by merge-call before
+	fp = sam_open_header (zd->path, zd->cram_reference, 0, &hdr);
 	if (fp == NULL)
-		log_errno_fatal ("Failed to open '%s' for reading", zd->path);
-
-	// The reference to decode a CRAM
-	sam_set_cram_reference (fp, zd->path, zd->cram_reference);
-
-	// If all OK until now, read header
-	hdr = sam_hdr_read (fp);
-	if (hdr == NULL)
-		log_fatal ("Failed to read sam header");
+		log_errno_fatal ("Failed to read the header of '%s'", zd->path); // LCOV_EXCL_LINE: Checked by merge-call before
 
 	// And allocate BAM align entry
 	align = bam_init1 ();

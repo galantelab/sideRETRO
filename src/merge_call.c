@@ -835,6 +835,8 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 	char *file = NULL;
 	char *data = NULL;
 	char *header_md5 = NULL;
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
 	int format = 0;
 	int rc = 1;
 
@@ -875,16 +877,30 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 				{
 					fprintf (stderr, "%s: alignment file %s of the database '%s': %s\n",
 							PACKAGE, file, db_file, sam_strerror (data, errno));
-					rc = 0;
+					rc = 0; break;
 				}
 			else if (format == 0)
 				{
 					fprintf (stderr, "%s: alignment file %s of the database '%s': Not a SAM/BAM/CRAM file\n",
 							PACKAGE, file, db_file);
-					rc = 0;
+					rc = 0; break;
 				}
-			else if (format == SAM_CHECK_CRAM
-					&& !sam_cram_reference_found (data, cram_reference))
+
+			// Opened once, for its header and index
+			fp = sam_open_header (data, NULL, 0, &hdr);
+
+			if (fp == NULL)
+				{
+					fprintf (stderr, "%s: alignment file %s of the database '%s': "
+							"Failed to read its header: %s\n", PACKAGE, file, db_file,
+							strerror (errno));
+					rc = 0; break;
+				}
+
+			header_md5 = sam_header_md5 (hdr);
+
+			if (format == SAM_CHECK_CRAM
+					&& !sam_cram_reference_found (hdr, cram_reference))
 				{
 					fprintf (stderr, "%s: alignment file %s of the database '%s': A CRAM needs "
 							"its reference: Pass --cram-reference, or set REF_PATH/REF_CACHE\n",
@@ -892,22 +908,11 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 					rc = 0;
 				}
 
-			if (!rc)
-				break;
-
 			/*
 			* The same alignments read by process-sample: Another
 			* file at the same path - realigned, or of another
 			* sample - would be genotyped without any warning
 			*/
-			header_md5 = sam_header_md5 (data);
-
-			if (header_md5 == NULL)
-				{
-					fprintf (stderr, "%s: alignment file %s of the database '%s': "
-							"Failed to read its header\n", PACKAGE, file, db_file);
-					rc = 0;
-				}
 			else if (strcmp (header_md5, db_column_text (stmt, 1)))
 				{
 					fprintf (stderr, "%s: alignment file %s of the database '%s': Not the "
@@ -916,19 +921,23 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 					rc = 0;
 				}
 
-			xfree (header_md5);
-
 			/*
 			* A remote index that exists, but cannot be read: Here,
 			* before the work - the genotyping would stop
 			*/
-			if (rc && is_url (path) && sam_index_found (path) < 0)
+			else if (is_url (path) && sam_index_found (fp, path) < 0)
 				{
 					fprintf (stderr, "%s: alignment file %s of the database '%s': "
 							"Failed to read its index: %s\n", PACKAGE, file, db_file,
 							strerror (errno));
 					rc = 0;
 				}
+
+			xfree (header_md5);
+			bam_hdr_destroy (hdr);
+			sam_close (fp);
+			hdr = NULL;
+			fp = NULL;
 		}
 
 	xfree (file);

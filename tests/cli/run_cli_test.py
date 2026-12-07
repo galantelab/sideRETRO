@@ -364,6 +364,14 @@ def cases(t, sim):
           ps + ann + ['-o', P('ps_badhdr'), P('badhdr_ps.bam')], rc=FAIL,
           expect=["alignment file '%s': Failed to read its header" % P('badhdr_ps.bam')])
 
+    # A CRAM cut after its file definition: No header to
+    # look for its reference
+    with open(P('badhdr_ps.cram'), 'wb') as fp:
+        fp.write(b'CRAM' + bytes([3, 0]) + b'ponga'.ljust(20, b'\0'))
+    t.run('ps: CRAM header unreadable',
+          ps + ann + ['-o', P('ps_badcram'), P('badhdr_ps.cram')], rc=FAIL,
+          expect=["alignment file '%s': Failed to read its header" % P('badhdr_ps.cram')])
+
     # A sample whose alignment file is gone
     shutil.copy(P('sim.sam'), P('sim_gone.sam'))
     t.run('ps: run sample to remove', ps + ann + ['-o', P('ps5'), '-q',
@@ -686,6 +694,9 @@ def cases(t, sim):
               mc + ref + ['-o', P('mc_url3'), P('ps_url3/out.db')],
               expect=['merge-call summary', 'Read the whole remote file (much slower)'],
               absent=['A signed URL'])
+        # Only the retries of sideRETRO, without waiting
+        retry_fast = {'HTS_RETRY_MAX': '0', 'SIDER_RETRY_DELAY': '10'}
+
         # An index that exists, but the server is always busy: At
         # the validation, not hours reading the whole file
         shutil.copy(P('sim.sam'), os.path.join(www, 'busy.sam'))
@@ -696,9 +707,11 @@ def cases(t, sim):
         t.run('remote: merge-call, index failed to be read',
               mc + ref + ['-o', P('mc_busy'),
                           db_with_source(P('ps_url3/out.db'), P('busy.db'), busy)],
-              rc=FAIL,
+              rc=FAIL, env=retry_fast,
               expect=["alignment file '%s' of the database '%s': Failed to read its "
-                      "index: Device or resource busy" % (busy, P('busy.db'))])
+                      "index: Device or resource busy" % (busy, P('busy.db')),
+                      "Failed to read '%s.csi': Device or resource busy: Try again "
+                      "in 0.1s (4/4)" % busy])
         t.run('remote: alignment URL not found',
               ps + ann + ['-o', P('ps_url2'), url + '.missing'], rc=FAIL,
               expect=["alignment file '%s.missing': No such file or directory" % url])

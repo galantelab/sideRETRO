@@ -647,6 +647,46 @@ read_cram (const char *cram, const char *ref, int *rc)
 	return n;
 }
 
+// The header MD5 of 'path', or NULL if its header fails
+static char *
+header_md5 (const char *path)
+{
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	char *md5 = NULL;
+
+	fp = sam_open_header (path, NULL, 0, &hdr);
+	if (fp == NULL)
+		return NULL;
+
+	md5 = sam_header_md5 (hdr);
+
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	return md5;
+}
+
+// The reference of the CRAM 'path' is found - 0 if its header fails
+static int
+cram_reference_found (const char *path, const char *cram_reference)
+{
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	int found = 0;
+
+	fp = sam_open_header (path, NULL, 0, &hdr);
+	if (fp == NULL)
+		return 0;
+
+	found = sam_cram_reference_found (hdr, cram_reference);
+
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	return found;
+}
+
 /*
  * The file opens, but its header cannot be read: A BAM
  * cut inside its header text - htslib reads the header
@@ -658,6 +698,7 @@ START_TEST (test_sam_cram_reference_bad_header)
 	const char magic[] = "BAM\1";
 	int32_t l_text = 100;
 	BGZF *fp = NULL;
+	bam_hdr_t *hdr = NULL;
 
 	unsetenv ("REF_PATH");
 	unsetenv ("REF_CACHE");
@@ -672,7 +713,13 @@ START_TEST (test_sam_cram_reference_bad_header)
 	ck_assert_int_eq (bgzf_close (fp), 0);
 
 	ck_assert_int_eq (sam_check_format (bam), 1);
-	ck_assert_int_eq (sam_cram_reference_found (bam, NULL), 0);
+	ck_assert_int_eq (cram_reference_found (bam, NULL), 0);
+
+	// A local file: Not tried again
+	errno = 0;
+	ck_assert_ptr_null (sam_open_header (bam, NULL, 0, &hdr));
+	ck_assert_ptr_null (hdr);
+	ck_assert_int_eq (errno, EIO);
 
 	xunlink (bam);
 }
@@ -699,7 +746,7 @@ START_TEST (test_sam_header_md5)
 			"@RG\tID:r1\tSM:s1\n"
 			"@PG\tID:bwa\tPN:bwa\n");
 
-	md5 = sam_header_md5 (sam1);
+	md5 = header_md5 (sam1);
 	ck_assert_ptr_nonnull (md5);
 	ck_assert_str_eq (md5, "09f7c716ec6d87de712b215f9d573abc");
 
@@ -710,7 +757,7 @@ START_TEST (test_sam_header_md5)
 			"@RG\tID:r1\tSM:s1\n"
 			"@PG\tID:samtools\tPN:samtools\n");
 
-	md5_other = sam_header_md5 (sam2);
+	md5_other = header_md5 (sam2);
 	ck_assert_str_eq (md5_other, md5);
 	xfree (md5_other);
 
@@ -720,7 +767,7 @@ START_TEST (test_sam_header_md5)
 			"@SQ\tSN:chr1\tLN:1000\n"
 			"@RG\tID:r1\tSM:s1\n", bam, "wb");
 
-	md5_other = sam_header_md5 (bam);
+	md5_other = header_md5 (bam);
 	ck_assert_str_eq (md5_other, md5);
 	xfree (md5_other);
 
@@ -729,7 +776,7 @@ START_TEST (test_sam_header_md5)
 			"@SQ\tSN:chr1\tLN:999\n"
 			"@RG\tID:r1\tSM:s1\n");
 
-	md5_other = sam_header_md5 (sam3);
+	md5_other = header_md5 (sam3);
 	ck_assert_str_ne (md5_other, md5);
 	xfree (md5_other);
 
@@ -737,12 +784,12 @@ START_TEST (test_sam_header_md5)
 			"@SQ\tSN:chr1\tLN:1000\n"
 			"@RG\tID:r1\tSM:s2\n");
 
-	md5_other = sam_header_md5 (sam4);
+	md5_other = header_md5 (sam4);
 	ck_assert_str_ne (md5_other, md5);
 	xfree (md5_other);
 
 	// No file, or a header cut short
-	ck_assert_ptr_null (sam_header_md5 ("/tmp/ponga_md5_none.bam"));
+	ck_assert_ptr_null (header_md5 ("/tmp/ponga_md5_none.bam"));
 
 	close (xmkstemp (bad));
 	fp = bgzf_open (bad, "w");
@@ -752,7 +799,7 @@ START_TEST (test_sam_header_md5)
 	ck_assert_int_eq (bgzf_write (fp, "@HD", 3), 3);
 	ck_assert_int_eq (bgzf_close (fp), 0);
 
-	ck_assert_ptr_null (sam_header_md5 (bad));
+	ck_assert_ptr_null (header_md5 (bad));
 
 	xfree (md5);
 	xunlink (sam1);
@@ -792,7 +839,7 @@ START_TEST (test_sam_cram_reference)
 	unsetenv ("REF_CACHE");
 
 	// No file, no header to look at
-	ck_assert_int_eq (sam_cram_reference_found ("/it-must-not-exist/ponga.cram", NULL), 0);
+	ck_assert_int_eq (cram_reference_found ("/it-must-not-exist/ponga.cram", NULL), 0);
 
 	ck_assert_ptr_nonnull (mkdtemp (root));
 	xasprintf (&ref, "%s/ref.fa", root);
@@ -818,7 +865,7 @@ START_TEST (test_sam_cram_reference)
 	ck_assert_int_eq (sam_check_format (bam), 1);
 
 	// Its header points to the reference (UR): A local file
-	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	ck_assert_int_eq (cram_reference_found (cram, NULL), 1);
 	ck_assert_int_eq (read_cram (cram, NULL, &rc), 3);
 	ck_assert_int_eq (rc, -1);
 
@@ -827,20 +874,20 @@ START_TEST (test_sam_cram_reference)
 	ck_assert_int_eq (rename (ref, moved), 0);
 	ck_assert_int_eq (rename (fai, moved_fai), 0);
 
-	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 0);
-	ck_assert_int_eq (sam_cram_reference_found (cram, moved), 1);
+	ck_assert_int_eq (cram_reference_found (cram, NULL), 0);
+	ck_assert_int_eq (cram_reference_found (cram, moved), 1);
 
 	setenv ("REF_PATH", "/ponga/%s", 1);
-	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	ck_assert_int_eq (cram_reference_found (cram, NULL), 1);
 	unsetenv ("REF_PATH");
 
 	setenv ("REF_CACHE", "/ponga/%2s/%s", 1);
-	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 1);
+	ck_assert_int_eq (cram_reference_found (cram, NULL), 1);
 	unsetenv ("REF_CACHE");
 
 	// An empty variable is not set
 	setenv ("REF_PATH", "", 1);
-	ck_assert_int_eq (sam_cram_reference_found (cram, NULL), 0);
+	ck_assert_int_eq (cram_reference_found (cram, NULL), 0);
 	unsetenv ("REF_PATH");
 
 	// Read with the option, without any reference, and
@@ -1052,12 +1099,36 @@ write_status (const char *root, const char *file, const char *status)
 	xfree (path);
 }
 
+// The index of 'path' is found: As sam_index_found, -2 if its header fails
+static int
+index_found (const char *path)
+{
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	int errnum = 0;
+	int found = 0;
+
+	fp = sam_open_header (path, NULL, 0, &hdr);
+	if (fp == NULL)
+		return -2;
+
+	found = sam_index_found (fp, path);
+	errnum = errno;
+
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	errno = errnum;
+	return found;
+}
+
 /*
- * A remote index that exists, but failed to be read, is
- * an error (not ENOENT) - a missing one is not. A busy
- * server is tried again by htslib
+ * A remote file - or its index - tried again after a busy
+ * server: Without the retries of htslib, only ours. An
+ * index that exists, but failed to be read, is an error
+ * (not ENOENT) - a missing one is not
  */
-START_TEST (test_sam_load_index_status)
+START_TEST (test_sam_open_header_retry)
 {
 	const char *sam =
 		"@HD\tVN:1.6\tSO:coordinate\n"
@@ -1066,17 +1137,25 @@ START_TEST (test_sam_load_index_status)
 		"b2\t0\tchr1\t510\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
 		"b3\t0\tchr1\t520\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n";
 
-	const char *dirs[] = {"busy", "always", "denied", "bad", "given", "none"};
-	char root[] = "/tmp/ponga_status-XXXXXX";
+	const char *dirs[] = {"busy", "always", "denied", "bad", "given", "none",
+		"data", "data_always", "once"};
+	char root[] = "/tmp/ponga_retry-XXXXXX";
 	char *path = NULL;
 	char *url = NULL;
 	FILE *fp = NULL;
+	samFile *in = NULL;
+	bam_hdr_t *hdr = NULL;
 	pid_t pid;
 	int port = 0;
 	int i = 0;
 
 	if (!which ("python3"))
 		return;
+
+	// Only our retries, without waiting
+	setenv ("HTS_RETRY_MAX", "0", 1);
+	setenv ("SIDER_RETRY_DELAY", "10", 1);
+	unsetenv ("SIDER_RETRY_MAX");
 
 	ck_assert_ptr_nonnull (mkdtemp (root));
 
@@ -1095,8 +1174,8 @@ START_TEST (test_sam_load_index_status)
 			xfree (path);
 		}
 
-	// Busy twice, then served: The retries of htslib
-	write_status (root, "busy/final.bam.bai", "503 2");
+	// The index busy 3 times, then served
+	write_status (root, "busy/final.bam.bai", "503 3");
 
 	// Always busy
 	write_status (root, "always/final.bam.bai", "503 -1");
@@ -1119,23 +1198,29 @@ START_TEST (test_sam_load_index_status)
 	xfree (url); url = NULL;
 	write_status (root, "given/ponga.index", "503 1");
 
+	// The alignment file busy 4 times (all the retries),
+	// always, or once
+	write_status (root, "data/final.bam", "503 4");
+	write_status (root, "data_always/final.bam", "502 -1");
+	write_status (root, "once/final.bam", "503 1");
+
 	pid = start_http_server (root, &port);
 
 #define URL(fmt) (xfree (url), xasprintf (&url, "http://127.0.0.1:%d/" fmt, port), url)
 
-	ck_assert_int_eq (count_by_index (URL ("busy/final.bam"), 0, 400, 600), 3);
-	ck_assert_int_eq (sam_index_found (url), 1);
+	ck_assert_int_eq (index_found (URL ("busy/final.bam")), 1);
+	ck_assert_int_eq (count_by_index (url, 0, 400, 600), 3);
 
 	errno = 0;
-	ck_assert_int_eq (sam_index_found (URL ("always/final.bam")), -1);
+	ck_assert_int_eq (index_found (URL ("always/final.bam")), -1);
 	ck_assert_int_eq (errno, EBUSY);
 
 	errno = 0;
-	ck_assert_int_eq (sam_index_found (URL ("denied/final.bam")), 0);
+	ck_assert_int_eq (index_found (URL ("denied/final.bam")), 0);
 	ck_assert_int_eq (errno, ENOENT);
 
 	errno = 0;
-	ck_assert_int_eq (sam_index_found (URL ("bad/final.bam")), -1);
+	ck_assert_int_eq (index_found (URL ("bad/final.bam")), -1);
 	ck_assert_int_ne (errno, ENOENT);
 	ck_assert_int_ne (errno, 0);
 
@@ -1145,11 +1230,45 @@ START_TEST (test_sam_load_index_status)
 	ck_assert_int_eq (count_by_index (url, 0, 400, 600), 3);
 
 	errno = 0;
-	ck_assert_int_eq (sam_index_found (URL ("none/final.bam")), 0);
+	ck_assert_int_eq (index_found (URL ("none/final.bam")), 0);
 	ck_assert_int_eq (errno, ENOENT);
 
-	// The file itself
-	ck_assert_int_eq (sam_index_found (URL ("ponga.bam")), -1);
+	// The alignment file: Its format and header
+	ck_assert_int_eq (sam_check_format (URL ("data/final.bam")), 1);
+	write_status (root, "data/final.bam", "503 4");
+	in = sam_open_header (url, NULL, 0, &hdr);
+	ck_assert_ptr_nonnull (in);
+	ck_assert_int_eq (sam_hdr_nref (hdr), 1);
+	bam_hdr_destroy (hdr);
+	sam_close (in);
+
+	errno = 0;
+	ck_assert_int_eq (sam_check_format (URL ("data_always/final.bam")), -1);
+	ck_assert_int_eq (errno, EIO);
+
+	errno = 0;
+	ck_assert_ptr_null (sam_open_header (url, NULL, 0, &hdr));
+	ck_assert_ptr_null (hdr);
+	ck_assert_int_eq (errno, EIO);
+
+	// Missing: Not tried again
+	errno = 0;
+	ck_assert_ptr_null (sam_open_header (URL ("ponga.bam"), NULL, 0, &hdr));
+	ck_assert_int_eq (errno, ENOENT);
+
+	// No retries, or a wrong number: The default ones
+	setenv ("SIDER_RETRY_MAX", "0", 1);
+	ck_assert_int_eq (sam_check_format (URL ("once/final.bam")), -1);
+	ck_assert_int_eq (errno, EBUSY);
+
+	write_status (root, "once/final.bam", "503 1");
+	setenv ("SIDER_RETRY_MAX", "ponga", 1);
+	ck_assert_int_eq (sam_check_format (URL ("once/final.bam")), 1);
+
+	write_status (root, "once/final.bam", "503 1");
+	setenv ("SIDER_RETRY_MAX", "", 1);
+	ck_assert_int_eq (sam_check_format (URL ("once/final.bam")), 1);
+	unsetenv ("SIDER_RETRY_MAX");
 
 #undef URL
 
@@ -1158,14 +1277,17 @@ START_TEST (test_sam_load_index_status)
 
 	// Local files: Beside it, or none
 	xasprintf (&path, "%s/busy/final.bam", root);
-	ck_assert_int_eq (sam_index_found (path), 1);
+	ck_assert_int_eq (index_found (path), 1);
 	xfree (path);
 
 	xasprintf (&path, "%s/none/final.bam", root);
 	errno = 0;
-	ck_assert_int_eq (sam_index_found (path), 0);
+	ck_assert_int_eq (index_found (path), 0);
 	ck_assert_int_eq (errno, ENOENT);
 	xfree (path);
+
+	unsetenv ("HTS_RETRY_MAX");
+	unsetenv ("SIDER_RETRY_DELAY");
 
 	xfree (url);
 	xasprintf (&url, "rm -rf %s", root);
@@ -1180,7 +1302,7 @@ make_sam_suite (void)
 	Suite *s;
 	TCase *tc_core;
 	TCase *tc_write;
-	TCase *tc_status;
+	TCase *tc_retry;
 	TCase *tc_abort;
 	TCase *tc_abort_ref;
 
@@ -1202,13 +1324,13 @@ make_sam_suite (void)
 	suite_add_tcase (s, tc_core);
 
 	/*
-	* A busy server: The retries of htslib wait 3.5s
+	* A busy server: The retries wait (ms) each time
 	*/
-	tc_status = tcase_create ("Status");
-	tcase_set_timeout (tc_status, 60);
+	tc_retry = tcase_create ("Retry");
+	tcase_set_timeout (tc_retry, 60);
 
-	tcase_add_test (tc_status, test_sam_load_index_status);
-	suite_add_tcase (s, tc_status);
+	tcase_add_test (tc_retry, test_sam_open_header_retry);
+	suite_add_tcase (s, tc_retry);
 
 	/*
 	* Write failures: htslib (bgzf_close, 1.9 to 1.25) does not release

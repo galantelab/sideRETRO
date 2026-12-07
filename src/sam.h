@@ -32,9 +32,11 @@ int sam_test_sorted_order (bam_hdr_t *hdr, const char *value);
 int sam_check_format (const char *path);
 const char * sam_strerror (const char *path, int errnum);
 hts_idx_t * sam_load_index (samFile *fp, const char *path);
-int sam_index_found (const char *path);
-int sam_cram_reference_found (const char *path, const char *cram_reference);
-char * sam_header_md5 (const char *path);
+int sam_index_found (samFile *fp, const char *path);
+samFile * sam_open_header (const char *path, const char *cram_reference,
+		int threads, bam_hdr_t **hdr);
+int sam_cram_reference_found (bam_hdr_t *hdr, const char *cram_reference);
+char * sam_header_md5 (bam_hdr_t *hdr);
 void sam_set_cram_reference (samFile *fp, const char *path,
 		const char *cram_reference);
 const char * sam_read_error (samFile *fp);

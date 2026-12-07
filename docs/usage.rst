@@ -805,16 +805,20 @@ regions of the retrocopies through the **index** of each file (``.crai``,
 working directory. The URLs are kept at the database, so ``merge-call`` must
 be able to reach them as well.
 
-A remote file without index is read whole by ``merge-call``, with a warning.
-But an index that exists and fails to be read - a busy server, a dropped
-connection - is an error, checked before the work starts: Reading the whole
-remote file would take hours. **htslib** tries again a busy server or a
-dropped connection, 3 times by default, waiting 0.5s, 1s and 2s. For many
-samples at once, give it more time by the environment variables
-``HTS_RETRY_MAX`` (attempts), ``HTS_RETRY_DELAY`` (first wait, in
-milliseconds) and ``HTS_RETRY_MAX_DELAY``::
+A remote request may fail now and then - a busy server, a dropped
+connection - and with many samples, it happens. So a failed opening of a
+remote file, of its header or of its index is tried again: by **htslib**, 3
+times within 3.5s, and then by **sideRETRO**, 4 times, waiting 2s, 4s, 8s and
+16s, with a warning each time. A missing file (404, or 403 as S3 answers for
+a missing key) is not tried again. Both are set by environment variables:
+``HTS_RETRY_MAX`` and ``HTS_RETRY_DELAY`` (the first wait, in milliseconds)
+for htslib, ``SIDER_RETRY_MAX`` and ``SIDER_RETRY_DELAY`` for sideRETRO::
 
-  $ HTS_RETRY_MAX=6 HTS_RETRY_DELAY=1000 sider merge-call ...
+  $ SIDER_RETRY_MAX=6 SIDER_RETRY_DELAY=5000 sider merge-call ...
+
+A remote file without index is read whole by ``merge-call``, with a warning.
+But an index that exists and still fails to be read is an error, checked
+before the work starts: Reading the whole remote file would take hours.
 
 Public buckets need no credentials. For private ones, **htslib** takes the
 AWS credentials from the environment variables ``AWS_ACCESS_KEY_ID``,

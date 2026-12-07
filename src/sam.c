@@ -24,11 +24,92 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #include <assert.h>
 #include "wrapper.h"
 #include "utils.h"
 #include "log.h"
 #include "sam.h"
+
+#define SAM_RETRY_MAX     4
+#define SAM_RETRY_DELAY   2000
+
+/*
+ * A missing remote file: 404 or 410 (ENOENT) - or 401, 403
+ * (EPERM, EACCES), as S3 answers for a missing key when
+ * the bucket cannot be listed
+ */
+static int
+is_missing (int errnum)
+{
+	return errnum == ENOENT || errnum == EACCES || errnum == EPERM;
+}
+
+/*
+ * A failure that does not go away by trying again: An
+ * unsupported scheme, a bad URL (EINVAL), a method or
+ * feature not supported by the server (ENOSYS, EROFS),
+ * too many redirections (ELOOP)
+ */
+static int
+is_permanent (int errnum)
+{
+	return errnum == EPROTONOSUPPORT || errnum == EINVAL
+		|| errnum == ENOSYS || errnum == EROFS || errnum == ELOOP;
+}
+
+static long
+retry_env (const char *name, long value)
+{
+	const char *env = getenv (name);
+	char *end = NULL;
+	long v = 0;
+
+	if (env == NULL || *env == '\0')
+		return value;
+
+	v = strtol (env, &end, 10);
+
+	return *end == '\0' && v >= 0 ? v : value;
+}
+
+/*
+ * The remote 'path' failed by 'errnum' at the 'attempt':
+ * Wait and return 1 to try again - a busy server or a
+ * dropped connection, beyond the retries of htslib. Not
+ * a local or missing file, nor a permanent failure.
+ * SIDER_RETRY_MAX attempts, the first one after
+ * SIDER_RETRY_DELAY ms, doubled each time. errno is kept
+ */
+static int
+retry_remote (const char *path, int attempt, int errnum)
+{
+	struct timespec ts = {};
+	long delay = 0;
+	int i = 0;
+
+	if (!is_url (path) || is_missing (errnum) || is_permanent (errnum)
+			|| attempt >= retry_env ("SIDER_RETRY_MAX", SAM_RETRY_MAX))
+		{
+			errno = errnum;
+			return 0;
+		}
+
+	delay = retry_env ("SIDER_RETRY_DELAY", SAM_RETRY_DELAY);
+	for (i = 0; i < attempt; i++)
+		delay *= 2;
+
+	log_warn ("Failed to read '%s': %s: Try again in %.1fs (%d/%ld)",
+			path, errnum ? strerror (errnum) : "No reason given", delay / 1000.0,
+			attempt + 1, retry_env ("SIDER_RETRY_MAX", SAM_RETRY_MAX));
+
+	ts.tv_sec = delay / 1000;
+	ts.tv_nsec = (delay % 1000) * 1000000L;
+	nanosleep (&ts, NULL);
+
+	errno = errnum;
+	return 1;
+}
 
 /*
  * htslib recognizes 'path' as a SAM, BAM or CRAM file:
@@ -47,11 +128,16 @@ sam_check_format (const char *path)
 
 	hFILE *fp = NULL;
 	htsFormat fmt = {};
+	int attempt = 0;
 	int rc = 0;
 
-	// Not a stale errno from before
-	errno = 0;
-	fp = hopen (path, "r");
+	do
+		{
+			// Not a stale errno from before
+			errno = 0;
+			fp = hopen (path, "r");
+		}
+	while (fp == NULL && retry_remote (path, attempt++, errno));
 
 	if (fp == NULL)
 		return -1;
@@ -101,22 +187,10 @@ sam_strerror (const char *path, int errnum)
 }
 
 /*
- * A missing remote file: 404 or 410 (ENOENT) - or 401, 403
- * (EPERM, EACCES), as S3 answers for a missing key when
- * the bucket cannot be listed
- */
-static int
-is_missing (int errnum)
-{
-	return errnum == ENOENT || errnum == EACCES || errnum == EPERM;
-}
-
-/*
  * The remote index 'fnidx' of 'path', given to htslib as
  * 'fnidx_arg'. NULL with errno ENOENT, if missing - or
- * another errno, if it failed to be read. A busy server
- * or a dropped connection is tried again by htslib (see
- * HTS_RETRY_MAX and HTS_RETRY_DELAY)
+ * another errno, if it failed to be read even after the
+ * retries
  */
 static hts_idx_t *
 load_remote_index (samFile *fp, const char *path, const char *fnidx,
@@ -125,24 +199,32 @@ load_remote_index (samFile *fp, const char *path, const char *fnidx,
 	hts_idx_t *idx = NULL;
 	hFILE *probe = NULL;
 	int errnum = 0;
+	int attempt = 0;
 
-	// Quietly: htslib logs an error for a missing
-	// CRAM index
-	probe = hopen (fnidx, "r");
-
-	if (probe == NULL)
+	do
 		{
-			errnum = errno;
-			errno = is_missing (errnum) ? ENOENT : errnum;
-			return NULL;
+			// Quietly: htslib logs an error for a missing
+			// CRAM index
+			errno = 0;
+			probe = hopen (fnidx, "r");
+
+			if (probe == NULL)
+				{
+					errnum = errno;
+					continue;
+				}
+
+			hclose_abruptly (probe);
+			idx = sam_index_load3 (fp, path, fnidx_arg, HTS_IDX_SILENT_FAIL);
+
+			// It exists: Not a missing file anymore
+			if (idx == NULL)
+				errnum = errno && !is_missing (errno) ? errno : EIO;
 		}
+	while (idx == NULL && retry_remote (fnidx, attempt++, errnum));
 
-	hclose_abruptly (probe);
-	idx = sam_index_load3 (fp, path, fnidx_arg, HTS_IDX_SILENT_FAIL);
-
-	// It exists: Not a missing file anymore
 	if (idx == NULL)
-		errno = errno && !is_missing (errno) ? errno : EIO;
+		errno = is_missing (errnum) ? ENOENT : errnum;
 
 	return idx;
 }
@@ -220,23 +302,18 @@ sam_load_index (samFile *fp, const char *path)
 }
 
 /*
- * The index of 'path' can be read: 1, or 0 without index
- * - or -1 when the file or its existing index failed to
- * be read, with errno
+ * The index of 'path', opened as 'fp', can be read: 1, or
+ * 0 without index - or -1 when an existing index failed
+ * to be read, with errno
  */
 int
-sam_index_found (const char *path)
+sam_index_found (samFile *fp, const char *path)
 {
-	assert (path != NULL);
+	assert (fp != NULL && path != NULL);
 
-	samFile *fp = NULL;
 	hts_idx_t *idx = NULL;
 	int errnum = 0;
 	int rc = -1;
-
-	fp = sam_open (path, "r");
-	if (fp == NULL)
-		return -1;
 
 	idx = sam_load_index (fp, path);
 	errnum = errno;
@@ -247,10 +324,61 @@ sam_index_found (const char *path)
 		rc = 0;
 
 	hts_idx_destroy (idx);
-	sam_close (fp);
 
 	errno = errnum;
 	return rc;
+}
+
+/*
+ * Open 'path' and read its header at 'hdr': A remote file
+ * is tried again after a busy server or a dropped
+ * connection. The CRAM reference and the decompression
+ * threads (if any) before the header, as htslib needs.
+ * NULL with errno, if it failed
+ */
+samFile *
+sam_open_header (const char *path, const char *cram_reference,
+		int threads, bam_hdr_t **hdr)
+{
+	assert (path != NULL && hdr != NULL);
+
+	samFile *fp = NULL;
+	int errnum = 0;
+	int attempt = 0;
+
+	*hdr = NULL;
+
+	do
+		{
+			errno = 0;
+			fp = sam_open (path, "r");
+
+			if (fp == NULL)
+				{
+					errnum = errno;
+					continue;
+				}
+
+			sam_set_cram_reference (fp, path, cram_reference);
+
+			if (threads > 0 && hts_set_threads (fp, threads) < 0)
+				log_error ("Failed to set %d decompression threads for '%s'",
+						threads, path);
+
+			*hdr = sam_hdr_read (fp);
+
+			if (*hdr != NULL)
+				return fp;
+
+			// It was opened: Not a missing file anymore
+			errnum = errno && !is_missing (errno) ? errno : EIO;
+			sam_close (fp);
+			fp = NULL;
+		}
+	while (retry_remote (path, attempt++, errnum));
+
+	errno = errnum;
+	return NULL;
 }
 
 /*
@@ -261,16 +389,14 @@ sam_index_found (const char *path)
  * An @SQ without 'M5' has no reference to look up: Its
  * CRAM keeps the sequences (no_ref), or htslib embedded
  * the reference - or the reading fails, with the hint
- * of sam_read_error
+ * of sam_read_error. By the header 'hdr' of the CRAM
  */
 int
-sam_cram_reference_found (const char *path, const char *cram_reference)
+sam_cram_reference_found (bam_hdr_t *hdr, const char *cram_reference)
 {
-	assert (path != NULL);
+	assert (hdr != NULL);
 
 	kstring_t ur = KS_INITIALIZE;
-	samFile *fp = NULL;
-	bam_hdr_t *hdr = NULL;
 	const char *env = NULL;
 	const char *file = NULL;
 	int found = 1;
@@ -282,14 +408,6 @@ sam_cram_reference_found (const char *path, const char *cram_reference)
 	if (((env = getenv ("REF_PATH")) != NULL && *env != '\0')
 			|| ((env = getenv ("REF_CACHE")) != NULL && *env != '\0'))
 		return 1;
-
-	fp = sam_open (path, "r");
-	if (fp == NULL)
-		return 0;
-
-	hdr = sam_hdr_read (fp);
-	if (hdr == NULL)
-		found = 0;
 
 	for (i = 0; found && i < sam_hdr_nref (hdr); i++)
 		{
@@ -313,49 +431,33 @@ sam_cram_reference_found (const char *path, const char *cram_reference)
 		}
 
 	ks_free (&ur);
-	bam_hdr_destroy (hdr);
-	sam_close (fp);
 
 	return found;
 }
 
 /*
- * A digest of what defines the alignments of 'path': The
+ * A digest of what defines the alignments: The
  * names and lengths of the references (@SQ), in order, and
  * the read groups (@RG). Not the whole header: A conversion
  * between BAM and CRAM, or a new header, adds @PG lines and
  * changes UR or M5 tags, with the same alignments. Returns
- * the MD5 as hexadecimal, or NULL when the header cannot be
- * read
+ * the MD5 of the header 'hdr' as hexadecimal
  */
 char *
-sam_header_md5 (const char *path)
+sam_header_md5 (bam_hdr_t *hdr)
 {
-	assert (path != NULL);
+	assert (hdr != NULL);
 
 	kstring_t line = KS_INITIALIZE;
 	hts_md5_context *ctx = NULL;
 	unsigned char digest[16] = {};
 	char hex[33] = {};
-	samFile *fp = NULL;
-	bam_hdr_t *hdr = NULL;
 	char *len = NULL;
 	int i = 0;
 
-	fp = sam_open (path, "r");
-	if (fp == NULL)
-		return NULL;
-
-	hdr = sam_hdr_read (fp);
-	if (hdr == NULL)
-		{
-			sam_close (fp);
-			return NULL;
-		}
-
 	ctx = hts_md5_init ();
 	if (ctx == NULL)
-		log_fatal ("Failed to compute the MD5 of '%s'", path); // LCOV_EXCL_LINE: out of memory
+		log_fatal ("Failed to compute the MD5 of the header"); // LCOV_EXCL_LINE: out of memory
 
 	for (i = 0; i < sam_hdr_nref (hdr); i++)
 		{
@@ -382,8 +484,6 @@ sam_header_md5 (const char *path)
 
 	hts_md5_destroy (ctx);
 	ks_free (&line);
-	bam_hdr_destroy (hdr);
-	sam_close (fp);
 
 	return xstrdup (hex);
 }

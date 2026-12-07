@@ -569,7 +569,10 @@ process_sample_validate (ProcessSample *ps)
 	char *data = NULL;
 	char **names = NULL;
 	char *header_md5 = NULL;
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
 	int format = 0;
+	int found = 0;
 	int i1 = 0;
 	int i2 = 0;
 	int i = 0;
@@ -636,8 +639,24 @@ process_sample_validate (ProcessSample *ps)
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
-			if (format == SAM_CHECK_CRAM
-					&& !sam_cram_reference_found (data, ps->cram_reference))
+			if (format != SAM_CHECK_CRAM)
+				continue;
+
+			fp = sam_open_header (data, NULL, 0, &hdr);
+
+			if (fp == NULL)
+				{
+					fprintf (stderr, "%s: alignment file '%s': Failed to read its header: %s\n",
+							PACKAGE, sam_file, strerror (errno));
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			found = sam_cram_reference_found (hdr, ps->cram_reference);
+
+			bam_hdr_destroy (hdr);
+			sam_close (fp);
+
+			if (!found)
 				{
 					fprintf (stderr, "%s: alignment file '%s': A CRAM needs its reference: "
 							"Pass --cram-reference, or set REF_PATH/REF_CACHE\n",
@@ -785,16 +804,20 @@ process_sample_validate (ProcessSample *ps)
 		{
 			xfree (data);
 			data = path_data (array_get (ps->sam_files, i));
-			header_md5 = sam_header_md5 (data);
+			fp = sam_open_header (data, NULL, 0, &hdr);
 
-			if (header_md5 == NULL)
+			if (fp == NULL)
 				{
-					fprintf (stderr, "%s: alignment file '%s': Failed to read its header\n",
-							PACKAGE, (char *) array_get (ps->sam_files, i));
+					fprintf (stderr, "%s: alignment file '%s': Failed to read its header: %s\n",
+							PACKAGE, (char *) array_get (ps->sam_files, i), strerror (errno));
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
+			header_md5 = sam_header_md5 (hdr);
 			array_add (ps->header_md5s, header_md5);
+
+			bam_hdr_destroy (hdr);
+			sam_close (fp);
 		}
 
 	// If it's silent and no log file
