@@ -338,7 +338,9 @@ END_TEST
 /*
  * A HTTP server at localhost with ranges - as htslib
  * reads a remote file - serving the files at 'dir'.
- * Its port at 'port'. Python's http.server has no ranges
+ * Its port at 'port'. Python's http.server has no ranges.
+ * A file 'x.status' with 'code n' answers 'code' to the
+ * next n requests of 'x' (n = -1: always)
  */
 static const char http_server_py[] =
 		"import http.server, os, re\n"
@@ -347,6 +349,14 @@ static const char http_server_py[] =
 		"        pass\n"
 		"    def send_head(self):\n"
 		"        path = self.translate_path(self.path)\n"
+		"        status = path + '.status'\n"
+		"        if os.path.isfile(status):\n"
+		"            code, n = open(status).read().split()\n"
+		"            if n != '0':\n"
+		"                if n != '-1':\n"
+		"                    open(status, 'w').write('%s %d' % (code, int(n) - 1))\n"
+		"                self.send_error(int(code))\n"
+		"                return None\n"
 		"        if not os.path.isfile(path):\n"
 		"            self.send_error(404)\n"
 		"            return None\n"
@@ -1029,12 +1039,148 @@ START_TEST (test_sam_load_index)
 }
 END_TEST
 
+static void
+write_status (const char *root, const char *file, const char *status)
+{
+	char *path = NULL;
+	FILE *fp = NULL;
+
+	xasprintf (&path, "%s/%s.status", root, file);
+	fp = xfopen (path, "w");
+	xfprintf (fp, "%s", status);
+	xfclose (fp);
+	xfree (path);
+}
+
+/*
+ * A remote index that exists, but failed to be read, is
+ * an error (not ENOENT) - a missing one is not. A busy
+ * server is tried again by htslib
+ */
+START_TEST (test_sam_load_index_status)
+{
+	const char *sam =
+		"@HD\tVN:1.6\tSO:coordinate\n"
+		"@SQ\tSN:chr1\tLN:1000\n"
+		"b1\t0\tchr1\t500\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"b2\t0\tchr1\t510\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n"
+		"b3\t0\tchr1\t520\t60\t10M\t*\t0\t0\tACGTACGTAC\t~~~~~~~~~~\n";
+
+	const char *dirs[] = {"busy", "always", "denied", "bad", "given", "none"};
+	char root[] = "/tmp/ponga_status-XXXXXX";
+	char *path = NULL;
+	char *url = NULL;
+	FILE *fp = NULL;
+	pid_t pid;
+	int port = 0;
+	int i = 0;
+
+	if (!which ("python3"))
+		return;
+
+	ck_assert_ptr_nonnull (mkdtemp (root));
+
+	for (i = 0; i < (int) (sizeof (dirs) / sizeof (dirs[0])); i++)
+		{
+			xasprintf (&path, "%s/%s", root, dirs[i]);
+			ck_assert_int_eq (mkdir (path, 0700), 0);
+			xfree (path);
+
+			xasprintf (&path, "%s/%s/final.bam", root, dirs[i]);
+			write_alignments (sam, path, "wb");
+
+			if (strcmp (dirs[i], "none"))
+				ck_assert_int_eq (sam_index_build (path, 0), 0);
+
+			xfree (path);
+		}
+
+	// Busy twice, then served: The retries of htslib
+	write_status (root, "busy/final.bam.bai", "503 2");
+
+	// Always busy
+	write_status (root, "always/final.bam.bai", "503 -1");
+
+	// Forbidden: As S3 answers for a missing key
+	write_status (root, "denied/final.bam.bai", "403 -1");
+
+	// Served, but not an index
+	xasprintf (&path, "%s/bad/final.bam.bai", root);
+	fp = xfopen (path, "w");
+	xfprintf (fp, "ponga");
+	xfclose (fp);
+	xfree (path);
+
+	// Given as 'data##idx##index', busy once
+	xasprintf (&path, "%s/given/final.bam.bai", root);
+	xasprintf (&url, "%s/given/ponga.index", root);
+	ck_assert_int_eq (rename (path, url), 0);
+	xfree (path); path = NULL;
+	xfree (url); url = NULL;
+	write_status (root, "given/ponga.index", "503 1");
+
+	pid = start_http_server (root, &port);
+
+#define URL(fmt) (xfree (url), xasprintf (&url, "http://127.0.0.1:%d/" fmt, port), url)
+
+	ck_assert_int_eq (count_by_index (URL ("busy/final.bam"), 0, 400, 600), 3);
+	ck_assert_int_eq (sam_index_found (url), 1);
+
+	errno = 0;
+	ck_assert_int_eq (sam_index_found (URL ("always/final.bam")), -1);
+	ck_assert_int_eq (errno, EBUSY);
+
+	errno = 0;
+	ck_assert_int_eq (sam_index_found (URL ("denied/final.bam")), 0);
+	ck_assert_int_eq (errno, ENOENT);
+
+	errno = 0;
+	ck_assert_int_eq (sam_index_found (URL ("bad/final.bam")), -1);
+	ck_assert_int_ne (errno, ENOENT);
+	ck_assert_int_ne (errno, 0);
+
+	xfree (url);
+	xasprintf (&url, "http://127.0.0.1:%d/given/final.bam##idx##http://127.0.0.1:%d/given/ponga.index",
+			port, port);
+	ck_assert_int_eq (count_by_index (url, 0, 400, 600), 3);
+
+	errno = 0;
+	ck_assert_int_eq (sam_index_found (URL ("none/final.bam")), 0);
+	ck_assert_int_eq (errno, ENOENT);
+
+	// The file itself
+	ck_assert_int_eq (sam_index_found (URL ("ponga.bam")), -1);
+
+#undef URL
+
+	kill (pid, SIGTERM);
+	waitpid (pid, NULL, 0);
+
+	// Local files: Beside it, or none
+	xasprintf (&path, "%s/busy/final.bam", root);
+	ck_assert_int_eq (sam_index_found (path), 1);
+	xfree (path);
+
+	xasprintf (&path, "%s/none/final.bam", root);
+	errno = 0;
+	ck_assert_int_eq (sam_index_found (path), 0);
+	ck_assert_int_eq (errno, ENOENT);
+	xfree (path);
+
+	xfree (url);
+	xasprintf (&url, "rm -rf %s", root);
+	ck_assert_int_eq (system (url), 0);
+	xfree (url);
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
 	Suite *s;
 	TCase *tc_core;
 	TCase *tc_write;
+	TCase *tc_status;
 	TCase *tc_abort;
 	TCase *tc_abort_ref;
 
@@ -1054,6 +1200,15 @@ make_sam_suite (void)
 	tcase_add_test (tc_core, test_sam_test_sorted_order);
 	tcase_add_test (tc_core, test_sam_to_bam_faults);
 	suite_add_tcase (s, tc_core);
+
+	/*
+	* A busy server: The retries of htslib wait 3.5s
+	*/
+	tc_status = tcase_create ("Status");
+	tcase_set_timeout (tc_status, 60);
+
+	tcase_add_test (tc_status, test_sam_load_index_status);
+	suite_add_tcase (s, tc_status);
 
 	/*
 	* Write failures: htslib (bgzf_close, 1.9 to 1.25) does not release

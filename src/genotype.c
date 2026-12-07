@@ -19,6 +19,7 @@
 #include <htslib/sam.h>
 #include <math.h>
 #include <string.h>
+#include <errno.h>
 #include <assert.h>
 #include "wrapper.h"
 #include "db.h"
@@ -940,6 +941,11 @@ zygosity (ZygosityData *zd)
 
 	// Look for the index - into memory
 	idx = sam_load_index (fp, zd->path);
+
+	// It exists, but failed even after the retries: Better
+	// to stop than to read the whole remote file for hours
+	if (idx == NULL && errno != ENOENT)
+		log_errno_fatal ("Failed to read the index of '%s'", zd->path); // LCOV_EXCL_LINE: Checked by merge-call before
 
 	if (idx == NULL)
 		{

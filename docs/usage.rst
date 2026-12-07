@@ -805,6 +805,17 @@ regions of the retrocopies through the **index** of each file (``.crai``,
 working directory. The URLs are kept at the database, so ``merge-call`` must
 be able to reach them as well.
 
+A remote file without index is read whole by ``merge-call``, with a warning.
+But an index that exists and fails to be read - a busy server, a dropped
+connection - is an error, checked before the work starts: Reading the whole
+remote file would take hours. **htslib** tries again a busy server or a
+dropped connection, 3 times by default, waiting 0.5s, 1s and 2s. For many
+samples at once, give it more time by the environment variables
+``HTS_RETRY_MAX`` (attempts), ``HTS_RETRY_DELAY`` (first wait, in
+milliseconds) and ``HTS_RETRY_MAX_DELAY``::
+
+  $ HTS_RETRY_MAX=6 HTS_RETRY_DELAY=1000 sider merge-call ...
+
 Public buckets need no credentials. For private ones, **htslib** takes the
 AWS credentials from the environment variables ``AWS_ACCESS_KEY_ID``,
 ``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``, or from

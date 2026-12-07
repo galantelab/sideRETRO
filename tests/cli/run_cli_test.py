@@ -84,13 +84,25 @@ class Runner:
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
-    """Serve files with ranges, as htslib reads a remote file"""
+    """Serve files with ranges, as htslib reads a remote file. A file
+    'x.status' with 'code n' answers 'code' to the next n requests of
+    'x' (n = -1: always)"""
 
     def log_message(self, *args):
         pass
 
     def send_head(self):
         path = self.translate_path(self.path)
+        status = path + '.status'
+        if os.path.isfile(status):
+            with open(status) as fp:
+                code, n = fp.read().split()
+            if n != '0':
+                if n != '-1':
+                    with open(status, 'w') as fp:
+                        fp.write('%s %d' % (code, int(n) - 1))
+                self.send_error(int(code))
+                return None
         if not os.path.isfile(path):
             self.send_error(404)
             return None
@@ -674,6 +686,19 @@ def cases(t, sim):
               mc + ref + ['-o', P('mc_url3'), P('ps_url3/out.db')],
               expect=['merge-call summary', 'Read the whole remote file (much slower)'],
               absent=['A signed URL'])
+        # An index that exists, but the server is always busy: At
+        # the validation, not hours reading the whole file
+        shutil.copy(P('sim.sam'), os.path.join(www, 'busy.sam'))
+        open(os.path.join(www, 'busy.sam.csi'), 'w').close()
+        with open(os.path.join(www, 'busy.sam.csi.status'), 'w') as fp:
+            fp.write('503 -1')
+        busy = url.replace('remote.sam', 'busy.sam')
+        t.run('remote: merge-call, index failed to be read',
+              mc + ref + ['-o', P('mc_busy'),
+                          db_with_source(P('ps_url3/out.db'), P('busy.db'), busy)],
+              rc=FAIL,
+              expect=["alignment file '%s' of the database '%s': Failed to read its "
+                      "index: Device or resource busy" % (busy, P('busy.db'))])
         t.run('remote: alignment URL not found',
               ps + ann + ['-o', P('ps_url2'), url + '.missing'], rc=FAIL,
               expect=["alignment file '%s.missing': No such file or directory" % url])
@@ -684,7 +709,7 @@ def cases(t, sim):
     # htslib saves no index at the working dir
     t.run('remote: nothing at the working dir', ['-V'],
           expect=['sideRETRO'] if set(os.listdir(t.d)) - before
-          <= {'ps_url', 'mc_url', 'vcf_url', 'ps_url3', 'mc_url3'}
+          <= {'ps_url', 'mc_url', 'vcf_url', 'ps_url3', 'mc_url3', 'busy.db', 'mc_busy'}
           else ['new files %r' % (set(os.listdir(t.d)) - before)])
 
     # The index given as 'data##idx##index': The data part

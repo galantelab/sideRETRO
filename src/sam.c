@@ -101,6 +101,53 @@ sam_strerror (const char *path, int errnum)
 }
 
 /*
+ * A missing remote file: 404 or 410 (ENOENT) - or 401, 403
+ * (EPERM, EACCES), as S3 answers for a missing key when
+ * the bucket cannot be listed
+ */
+static int
+is_missing (int errnum)
+{
+	return errnum == ENOENT || errnum == EACCES || errnum == EPERM;
+}
+
+/*
+ * The remote index 'fnidx' of 'path', given to htslib as
+ * 'fnidx_arg'. NULL with errno ENOENT, if missing - or
+ * another errno, if it failed to be read. A busy server
+ * or a dropped connection is tried again by htslib (see
+ * HTS_RETRY_MAX and HTS_RETRY_DELAY)
+ */
+static hts_idx_t *
+load_remote_index (samFile *fp, const char *path, const char *fnidx,
+		const char *fnidx_arg)
+{
+	hts_idx_t *idx = NULL;
+	hFILE *probe = NULL;
+	int errnum = 0;
+
+	// Quietly: htslib logs an error for a missing
+	// CRAM index
+	probe = hopen (fnidx, "r");
+
+	if (probe == NULL)
+		{
+			errnum = errno;
+			errno = is_missing (errnum) ? ENOENT : errnum;
+			return NULL;
+		}
+
+	hclose_abruptly (probe);
+	idx = sam_index_load3 (fp, path, fnidx_arg, HTS_IDX_SILENT_FAIL);
+
+	// It exists: Not a missing file anymore
+	if (idx == NULL)
+		errno = errno && !is_missing (errno) ? errno : EIO;
+
+	return idx;
+}
+
+/*
  * The index of the alignment file 'path', into memory.
  * For a URL, htslib saves the index at the working dir
  * by its file name - and it uses any file there with
@@ -108,7 +155,9 @@ sam_strerror (const char *path, int errnum)
  * same file name. So give htslib the URL of the index,
  * with the names it would look for - the extension
  * before the query of the URL. A signed URL needs its
- * own index URL, as 'data##idx##index'
+ * own index URL, as 'data##idx##index'. NULL with errno
+ * ENOENT without index, or another errno if the remote
+ * index exists and failed to be read
  */
 hts_idx_t *
 sam_load_index (samFile *fp, const char *path)
@@ -121,19 +170,32 @@ sam_load_index (samFile *fp, const char *path)
 	kstring_t fnidx = KS_INITIALIZE;
 	kstring_t prev = KS_INITIALIZE;
 	hts_idx_t *idx = NULL;
-	hFILE *probe = NULL;
 	const char **ext = NULL;
+	const char *delim = NULL;
+	int errnum = ENOENT;
 	int replace = 0;
 
-	// A local file - its index is beside it - or the
-	// index given by the user
-	if (!is_url (path) || strstr (path, HTS_IDX_DELIM) != NULL)
-		return sam_index_load3 (fp, path, NULL, HTS_IDX_SILENT_FAIL);
+	// A local file - its index is beside it
+	if (!is_url (path))
+		{
+			idx = sam_index_load3 (fp, path, NULL, HTS_IDX_SILENT_FAIL);
+
+			if (idx == NULL)
+				errno = ENOENT;
+
+			return idx;
+		}
+
+	// The index given by the user
+	delim = strstr (path, HTS_IDX_DELIM);
+	if (delim != NULL)
+		return load_remote_index (fp, path, delim + strlen (HTS_IDX_DELIM), NULL);
 
 	ext = fp->format.format == cram ? cram_ext : bam_ext;
 
-	for (; *ext != NULL && idx == NULL; ext++)
-		for (replace = 0; replace <= 1 && idx == NULL; replace++)
+	// The next name only if this one is missing
+	for (; *ext != NULL && idx == NULL && errnum == ENOENT; ext++)
+		for (replace = 0; replace <= 1 && idx == NULL && errnum == ENOENT; replace++)
 			{
 				// 'x.bam.bai', then 'x.bai'
 				if (haddextension (&fnidx, path, replace, *ext) == NULL)
@@ -144,21 +206,51 @@ sam_load_index (samFile *fp, const char *path)
 					continue;
 
 				kputs (fnidx.s, ks_clear (&prev));
+				idx = load_remote_index (fp, path, fnidx.s, fnidx.s);
 
-				// Quietly: htslib logs an error for a missing
-				// CRAM index
-				probe = hopen (fnidx.s, "r");
-				if (probe == NULL)
-					continue;
-
-				hclose_abruptly (probe);
-				idx = sam_index_load3 (fp, path, fnidx.s, HTS_IDX_SILENT_FAIL);
+				if (idx == NULL)
+					errnum = errno;
 			}
 
 	ks_free (&fnidx);
 	ks_free (&prev);
 
+	errno = errnum;
 	return idx;
+}
+
+/*
+ * The index of 'path' can be read: 1, or 0 without index
+ * - or -1 when the file or its existing index failed to
+ * be read, with errno
+ */
+int
+sam_index_found (const char *path)
+{
+	assert (path != NULL);
+
+	samFile *fp = NULL;
+	hts_idx_t *idx = NULL;
+	int errnum = 0;
+	int rc = -1;
+
+	fp = sam_open (path, "r");
+	if (fp == NULL)
+		return -1;
+
+	idx = sam_load_index (fp, path);
+	errnum = errno;
+
+	if (idx != NULL)
+		rc = 1;
+	else if (errnum == ENOENT)
+		rc = 0;
+
+	hts_idx_destroy (idx);
+	sam_close (fp);
+
+	errno = errnum;
+	return rc;
 }
 
 /*

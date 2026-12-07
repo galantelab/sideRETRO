@@ -917,6 +917,18 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 				}
 
 			xfree (header_md5);
+
+			/*
+			* A remote index that exists, but cannot be read: Here,
+			* before the work - the genotyping would stop
+			*/
+			if (rc && is_url (path) && sam_index_found (path) < 0)
+				{
+					fprintf (stderr, "%s: alignment file %s of the database '%s': "
+							"Failed to read its index: %s\n", PACKAGE, file, db_file,
+							strerror (errno));
+					rc = 0;
+				}
 		}
 
 	xfree (file);
