@@ -95,6 +95,7 @@ merge_souce (sqlite3_stmt *in_stmt, sqlite3_stmt *sel_stmt,
 	int id = 0;
 	int batch_id = 0;
 	const char *path = NULL;
+	const char *header_md5 = NULL;
 
 	db_reset (sel_stmt);
 
@@ -104,10 +105,11 @@ merge_souce (sqlite3_stmt *in_stmt, sqlite3_stmt *sel_stmt,
 			id = db_column_int (sel_stmt, 0);
 			batch_id = db_column_int (sel_stmt, 1);
 			path = db_column_text (sel_stmt, 2);
+			header_md5 = db_column_text (sel_stmt, 3);
 
 			// Insert them into db
 			db_insert_source (in_stmt, id + max_id[SOURCE],
-					batch_id + max_id[BATCH], path);
+					batch_id + max_id[BATCH], path, header_md5);
 		}
 }
 

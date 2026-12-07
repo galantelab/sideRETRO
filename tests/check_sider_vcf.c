@@ -169,7 +169,7 @@ populate_db (sqlite3 *db)
 	// Database dump
 	static const char schema[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'PONGA');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'PONGA');\n"
 		"INSERT INTO exon VALUES (1,'gene1','chr1',1,3000,'+','eg1','ee1');\n"
 		"INSERT INTO exon VALUES (13,'gene1','chr1',4000,5000,'+','eg1','ee13');\n"
 		"INSERT INTO junction VALUES (1,1,13,5);\n"
@@ -570,7 +570,7 @@ START_TEST (test_vcf_edge)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'PONGA');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'PONGA');\n"
 		"INSERT INTO exon VALUES (1,'host','chr10',100,200,'+','egh','eeh1');\n"
 		"INSERT INTO exon VALUES (2,'host','chr10',800,900,'+','egh','eeh2');\n"
 		"INSERT INTO exon VALUES (3,'gene1','chr5',1,3000,'+','eg1','ee1');\n"
@@ -745,7 +745,7 @@ START_TEST (test_vcf_primer)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'PONGA');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'PONGA');\n"
 		"INSERT INTO exon VALUES (1,'geneM','chr2',11,30,'-','egm','eem1');\n"
 		"INSERT INTO exon VALUES (2,'geneM','chr2',26,30,'-','egm','eem2');\n"
 		"INSERT INTO exon VALUES (3,'geneM','chr2',51,70,'-','egm','eem3');\n"
@@ -896,8 +896,8 @@ START_TEST (test_vcf_intron_retention)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'PONGA1');\n"
-		"INSERT INTO source VALUES (2,1,'PONGA2');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'PONGA1');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'PONGA2');\n"
 		"INSERT INTO exon VALUES (1,'gene1','chr5',100,200,'+','eg1','ee1');\n"
 		"INSERT INTO exon VALUES (2,'gene1','chr5',400,500,'+','eg1','ee2');\n"
 		"INSERT INTO exon VALUES (3,'gene1','chr5',800,900,'+','eg1','ee3');\n"
@@ -995,9 +995,9 @@ START_TEST (test_vcf_sample_order)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'/data/ponga2.bam');\n"
-		"INSERT INTO source VALUES (2,1,'s3://bucket/ponga1.bam?X-Amz-Signature=1');\n"
-		"INSERT INTO source VALUES (3,1,'/data/zz/ponga1.bam');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'/data/ponga2.bam');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'s3://bucket/ponga1.bam?X-Amz-Signature=1');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (3,1,'/data/zz/ponga1.bam');\n"
 		"INSERT INTO exon VALUES (1,'gene1','chr5',100,200,'+','eg1','ee1');\n"
 		"INSERT INTO alignment VALUES (1,'q1',97,'chr1',50,60,'100M',100,100,'chr5',100,2,1,'*','*');\n"
 		"INSERT INTO cluster VALUES (1,1,'chr1',50,150,'gene1',31);\n"
@@ -1597,8 +1597,8 @@ START_TEST (test_vcf_pgmates)
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'PONGA1');\n"
-		"INSERT INTO source VALUES (2,1,'PONGA2');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'PONGA1');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'PONGA2');\n"
 		"INSERT INTO exon VALUES (1,'gene1','chr5',100,300,'+','eg1','ee1');\n"
 		"INSERT INTO exon VALUES (2,'gene1','chr5',500,700,'+','eg1','ee2');\n"
 		"INSERT INTO exon VALUES (3,'gene2','chr5',2000,2300,'+','eg2','ee3');\n"
@@ -1710,7 +1710,7 @@ START_TEST (test_vcf_same_name_fail)
 
 	// Two samples the VCF cannot tell apart, even with their
 	// directories: process-sample and merge-call refuse them
-	db_exec (db, "INSERT INTO source VALUES (2,1,'./PONGA')");
+	db_exec (db, "INSERT INTO source (id,batch_id,path) VALUES (2,1,'./PONGA')");
 
 	VCFOption opt = {
 		.min_tsd = VCF_DEFAULT_MIN_TSD,

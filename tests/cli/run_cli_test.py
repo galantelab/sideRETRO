@@ -344,6 +344,14 @@ def cases(t, sim):
           expect=['process-sample summary', "--cram-reference='%s'" % P('ref.fa'),
                   "has no index '%s.fai'" % P('ref.fa')])
 
+    # A BAM cut inside its header: No header MD5
+    gz = zlib.compressobj(wbits=31)
+    with open(P('badhdr_ps.bam'), 'wb') as fp:
+        fp.write(gz.compress(b'BAM\1' + struct.pack('<i', 100) + b'@HD') + gz.flush())
+    t.run('ps: alignment file header unreadable',
+          ps + ann + ['-o', P('ps_badhdr'), P('badhdr_ps.bam')], rc=FAIL,
+          expect=["alignment file '%s': Failed to read its header" % P('badhdr_ps.bam')])
+
     # A sample whose alignment file is gone
     shutil.copy(P('sim.sam'), P('sim_gone.sam'))
     t.run('ps: run sample to remove', ps + ann + ['-o', P('ps5'), '-q',
@@ -377,6 +385,23 @@ def cases(t, sim):
           mc + ref + [db_with_source(P('ps/sim.db'), P('notsam.db'), P('ref.fa'))],
           rc=FAIL, expect=["alignment file '%s' of the database '%s': Not a SAM/BAM/CRAM file"
                            % (P('ref.fa'), P('notsam.db'))])
+    # Another file at the sample path: Its header differs
+    with open(P('sim.sam')) as fi, open(P('sim_other.sam'), 'w') as fo:
+        fo.write(re.sub(r'(@SQ\t[^\n]*LN:)(\d+)',
+                        lambda m: m.group(1) + str(int(m.group(2)) + 1),
+                        fi.read(), count=1))
+    t.run('mc: alignment file other than the processed one',
+          mc + ref + [db_with_source(P('ps/sim.db'), P('md5.db'), P('sim_other.sam'))],
+          rc=FAIL, expect=["alignment file '%s' of the database '%s': Not the file "
+                           "read by process-sample" % (P('sim_other.sam'), P('md5.db'))])
+    # A BAM cut inside its header
+    gz = zlib.compressobj(wbits=31)
+    with open(P('badhdr.bam'), 'wb') as fp:
+        fp.write(gz.compress(b'BAM\1' + struct.pack('<i', 100) + b'@HD') + gz.flush())
+    t.run('mc: alignment file header unreadable',
+          mc + ref + [db_with_source(P('ps/sim.db'), P('badhdr.db'), P('badhdr.bam'))],
+          rc=FAIL, expect=["alignment file '%s' of the database '%s': Failed to read "
+                           "its header" % (P('badhdr.bam'), P('badhdr.db'))])
     t.run('mc: CRAM without reference',
           mc + ref + [db_with_source(P('ps/sim.db'), P('cram.db'), P('ur_gone.cram'))],
           rc=FAIL, env=noref,

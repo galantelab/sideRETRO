@@ -238,7 +238,7 @@ START_TEST (test_db_schema)
 	db_begin_transaction (db);
 
 	db_insert_batch (batch_stmt, 1, "2019-02-31");
-	db_insert_source (source_stmt, 1, 1, "ponga.bam");
+	db_insert_source (source_stmt, 1, 1, "ponga.bam", "d41d8cd98f00b204e9800998ecf8427e");
 	db_insert_exon (exon_stmt, 1, "PONGA", "chr1", 1, 200, "+",
 			"ENSG000666", "ENSE000666");
 	db_insert_alignment (alignment_stmt, 1, "run1", 99, "chr1", 1, 20,

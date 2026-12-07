@@ -67,7 +67,7 @@ populate_db (sqlite3 *db)
 		"INSERT INTO exon VALUES (11,'geneC','chr3',100,200,'+','egc','eec1');\n"
 		"INSERT INTO exon VALUES (12,'geneD','chr4',100,200,'+','egd','eed1');\n"
 		"INSERT INTO exon VALUES (13,'geneD','chr4',300,400,'+','egd','eed2');\n"
-		"INSERT INTO source VALUES (1,1,'ponga.bam');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'ponga.bam');\n"
 		"INSERT INTO cluster VALUES (1,1,'chr9',1,200,'geneA',31);\n"
 		"INSERT INTO cluster VALUES (2,1,'chr9',1000,1200,'geneA',31);\n"
 		"INSERT INTO cluster VALUES (3,1,'chr9',1100,1300,'geneB',31);\n"

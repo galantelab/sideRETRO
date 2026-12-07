@@ -69,6 +69,9 @@ struct _ProcessSample
 	Array       *sam_files;
 	const char  *gff_file;
 
+	// The header MD5 of each alignment file
+	Array       *header_md5s;
+
 	// CRAM
 	const char  *cram_reference;
 
@@ -215,6 +218,7 @@ run (ProcessSample *ps)
 	struct tm *lt = NULL;
 
 	const char *sam_file = NULL;
+	const char *header_md5 = NULL;
 	const int num_files = array_len (ps->sam_files);
 	int pool_threads = 0;
 	int hts_threads = 0;
@@ -327,8 +331,10 @@ run (ProcessSample *ps)
 				.cram_reference   = ps->cram_reference
 			};
 
-			log_debug ("Dump source entry '%s'", sam_file);
-			db_insert_source (source_stmt, i + 1, batch_id, sam_file);
+			header_md5 = array_get (ps->header_md5s, i);
+
+			log_debug ("Dump source entry '%s' (header MD5 %s)", sam_file, header_md5);
+			db_insert_source (source_stmt, i + 1, batch_id, sam_file, header_md5);
 
 			log_debug ("Queue '%s' to the abnormal filter", sam_file);
 			thpool_add_work (thpool, (void *) abnormal_filter,
@@ -511,6 +517,7 @@ process_sample_init (ProcessSample *ps)
 {
 	*ps = (ProcessSample) {
 		.sam_files          = array_new (xfree),
+		.header_md5s        = array_new (xfree),
 		.gff_file           = NULL,
 		.filter             = gff_filter_new (),
 		.attributes         = list_new (xfree),
@@ -547,6 +554,7 @@ process_sample_destroy (ProcessSample *ps)
 		return; // LCOV_EXCL_LINE: static: never NULL
 
 	array_free (ps->sam_files, 1);
+	array_free (ps->header_md5s, 1);
 	gff_filter_free (ps->filter);
 	list_free (ps->attributes);
 	logger_free (ps->logger);
@@ -560,6 +568,7 @@ process_sample_validate (ProcessSample *ps)
 	int rc = EXIT_SUCCESS;
 	char *data = NULL;
 	char **names = NULL;
+	char *header_md5 = NULL;
 	int format = 0;
 	int i1 = 0;
 	int i2 = 0;
@@ -767,6 +776,26 @@ process_sample_validate (ProcessSample *ps)
 	for (i = 0; i < array_len (ps->sam_files); i++)
 		xfree (names[i]);
 	xfree (names);
+
+	/*
+	* The header defines the alignments: merge-call checks
+	* it is the same file before genotyping it
+	*/
+	for (i = 0; i < array_len (ps->sam_files); i++)
+		{
+			xfree (data);
+			data = path_data (array_get (ps->sam_files, i));
+			header_md5 = sam_header_md5 (data);
+
+			if (header_md5 == NULL)
+				{
+					fprintf (stderr, "%s: alignment file '%s': Failed to read its header\n",
+							PACKAGE, (char *) array_get (ps->sam_files, i));
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			array_add (ps->header_md5s, header_md5);
+		}
 
 	// If it's silent and no log file
 	// was passed, then set log_level

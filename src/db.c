@@ -394,6 +394,7 @@ db_create_tables (sqlite3 *db)
 		"	id INTEGER PRIMARY KEY,\n"
 		"	batch_id INTEGER NOT NULL,\n"
 		"	path TEXT NOT NULL,\n"
+		"	header_md5 TEXT NOT NULL DEFAULT '',\n"
 		"	FOREIGN KEY (batch_id) REFERENCES batch(id));\n"
 		"\n"
 		"DROP TABLE IF EXISTS exon;\n"
@@ -802,17 +803,17 @@ db_prepare_source_stmt (sqlite3 *db)
 	assert (db != NULL);
 
 	const char sql[] =
-		"INSERT INTO source (id,batch_id,path) VALUES (?1,?2,?3)";
+		"INSERT INTO source (id,batch_id,path,header_md5) VALUES (?1,?2,?3,?4)";
 
 	return db_prepare (db, sql);
 }
 
 void
 db_insert_source (sqlite3_stmt *stmt, int id,
-		int batch_id, const char *path)
+		int batch_id, const char *path, const char *header_md5)
 {
 	log_trace ("Inside %s", __func__);
-	assert (stmt != NULL && path != NULL);
+	assert (stmt != NULL && path != NULL && header_md5 != NULL);
 
 	sqlite3_mutex_enter (sqlite3_db_mutex (sqlite3_db_handle (stmt)));
 
@@ -822,6 +823,7 @@ db_insert_source (sqlite3_stmt *stmt, int id,
 	db_bind_int (stmt, 1, id);
 	db_bind_int (stmt, 2, batch_id);
 	db_bind_text (stmt, 3, path);
+	db_bind_text (stmt, 4, header_md5);
 
 	db_step (stmt);
 

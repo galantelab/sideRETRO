@@ -674,11 +674,12 @@ check_alignment_files (const char *db_file, const char *cram_reference)
 	sqlite3_stmt *stmt = NULL;
 	const char *path = NULL;
 	char *data = NULL;
+	char *header_md5 = NULL;
 	int format = 0;
 	int rc = 1;
 
 	db = db_open (db_file, SQLITE_OPEN_READONLY);
-	stmt = db_prepare (db, "SELECT path FROM source ORDER BY id");
+	stmt = db_prepare (db, "SELECT path, header_md5 FROM source ORDER BY id");
 
 	while (rc && db_step (stmt) == SQLITE_ROW)
 		{
@@ -717,6 +718,32 @@ check_alignment_files (const char *db_file, const char *cram_reference)
 							PACKAGE, path, db_file);
 					rc = 0;
 				}
+
+			if (!rc)
+				break;
+
+			/*
+			* The same alignments read by process-sample: Another
+			* file at the same path - realigned, or of another
+			* sample - would be genotyped without any warning
+			*/
+			header_md5 = sam_header_md5 (data);
+
+			if (header_md5 == NULL)
+				{
+					fprintf (stderr, "%s: alignment file '%s' of the database '%s': "
+							"Failed to read its header\n", PACKAGE, path, db_file);
+					rc = 0;
+				}
+			else if (strcmp (header_md5, db_column_text (stmt, 1)))
+				{
+					fprintf (stderr, "%s: alignment file '%s' of the database '%s': Not the "
+							"file read by process-sample: Its references (@SQ) or read groups "
+							"(@RG) differ\n", PACKAGE, path, db_file);
+					rc = 0;
+				}
+
+			xfree (header_md5);
 		}
 
 	xfree (data);

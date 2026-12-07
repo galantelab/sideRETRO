@@ -33,6 +33,7 @@ int sam_check_format (const char *path);
 const char * sam_strerror (const char *path, int errnum);
 hts_idx_t * sam_load_index (samFile *fp, const char *path);
 int sam_cram_reference_found (const char *path, const char *cram_reference);
+char * sam_header_md5 (const char *path);
 void sam_set_cram_reference (samFile *fp, const char *path,
 		const char *cram_reference);
 const char * sam_read_error (samFile *fp);

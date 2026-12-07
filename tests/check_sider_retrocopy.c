@@ -1015,7 +1015,7 @@ check_parental (const int only_a, const int only_b, const int polya,
 	String *sql = string_new (
 			"BEGIN TRANSACTION;\n"
 			"INSERT INTO batch VALUES (1,'1552578609');\n"
-			"INSERT INTO source VALUES (1,1,'ponga.bam');\n"
+			"INSERT INTO source (id,batch_id,path) VALUES (1,1,'ponga.bam');\n"
 			"INSERT INTO exon VALUES (1,'geneA','chr2',1000,3000,'+','ega','eea');\n"
 			"INSERT INTO exon VALUES (2,'geneB','chr2',2000,4000,'-','egb','eeb');\n"
 			"INSERT INTO cluster VALUES (1,1,'chr1',700,1030,'geneA',31);\n"
@@ -1224,8 +1224,8 @@ check_tsite (const TsiteCase *t)
 	String *sql = string_new (
 			"BEGIN TRANSACTION;\n"
 			"INSERT INTO batch VALUES (1,'1552578609');\n"
-			"INSERT INTO source VALUES (1,1,'ponga1.bam');\n"
-			"INSERT INTO source VALUES (2,1,'ponga2.bam');\n"
+			"INSERT INTO source (id,batch_id,path) VALUES (1,1,'ponga1.bam');\n"
+			"INSERT INTO source (id,batch_id,path) VALUES (2,1,'ponga2.bam');\n"
 			"INSERT INTO exon VALUES (1,'geneA','chr2',1000,3000,'+','ega','eea');\n"
 			"INSERT INTO cluster VALUES (1,1,'chr1',1100,1600,'geneA',31);\n"
 			"INSERT INTO cluster VALUES (2,1,'chr1',6500,6900,'geneA',31);\n");

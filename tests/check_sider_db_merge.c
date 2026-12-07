@@ -32,7 +32,7 @@ create_db_sample (char *path, const char *sample)
 	// One sample by database, as process-sample of each one
 	xasprintf (&sql,
 		"INSERT INTO batch VALUES(1,\"2019-02-31\");\n"
-		"INSERT INTO source VALUES(1,1,\"%s\");\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,\"%s\");\n"
 		"INSERT INTO exon VALUES(1,\"g1\",\"chr1\",1,200,\"+\",\"ENG0066\",\"ENSE0066\");\n"
 		"INSERT INTO alignment VALUES(1,\"r1\",99,\"chr1\",1,20,\"101M\",101,101,\"chr1\",200,0,1,\"*\",\"*\");\n"
 		"INSERT INTO overlapping VALUES(1,1,1,101);", sample);
@@ -138,7 +138,7 @@ START_TEST (test_db_merge_exon_id)
 	// another id: Its alignments must point to the merged one
 	const char sql2[] =
 		"INSERT INTO batch VALUES(1,\"2019-02-31\");\n"
-		"INSERT INTO source VALUES(1,1,\"pongo.bam\");\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,\"pongo.bam\");\n"
 		"INSERT INTO exon VALUES(1,\"g2\",\"chr2\",1,200,\"+\",\"ENG0099\",\"ENSE0099\");\n"
 		"INSERT INTO exon VALUES(2,\"g1\",\"chr1\",1,200,\"+\",\"ENG0066\",\"ENSE0066\");\n"
 		"INSERT INTO alignment VALUES(1,\"r2\",99,\"chr1\",1,20,\"101M\",101,101,\"chr1\",200,0,1,\"*\",\"*\");\n"

@@ -119,8 +119,8 @@ populate_db (sqlite3 *db, const char *bam1, const char *bam2)
 	// Database dump
 	xasprintf (&sql,
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'%s');\n"
-		"INSERT INTO source VALUES (2,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'%s');\n"
 		"INSERT INTO alignment VALUES (1,'q1',97,'chr1',1,100,'100M',100,100,'chr1',1,1,1,'*','*');\n"
 		"INSERT INTO alignment VALUES (2,'q2',97,'chr2',1,100,'100M',100,100,'chr1',1,1,2,'*','*');\n"
 		"INSERT INTO alignment VALUES (3,'q3',97,'chr3',1,100,'100M',100,100,'chr1',1,1,1,'*','*');\n"
@@ -468,8 +468,8 @@ START_TEST (test_genotype_tsd)
 
 	xasprintf (&sql,
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'%s');\n"
-		"INSERT INTO source VALUES (2,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'%s');\n"
 		"INSERT INTO retrocopy VALUES (1,'chr1',1,400,'G1',1,201,2,1,0.0,207,3,201,3,NULL,0,NULL,0);\n"
 		"INSERT INTO retrocopy VALUES (2,'chr2',1,400,'G2',1,201,2,1,0.0,NULL,0,201,3,NULL,0,NULL,0);\n"
 		"INSERT INTO retrocopy VALUES (3,'chr3',1,400,'G3',1,201,2,1,0.0,200,3,201,3,NULL,0,NULL,0);\n"
@@ -600,8 +600,8 @@ START_TEST (test_genotype_intron)
 
 	xasprintf (&sql,
 		"BEGIN TRANSACTION;\n"
-		"INSERT INTO source VALUES (1,1,'%s');\n"
-		"INSERT INTO source VALUES (2,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (1,1,'%s');\n"
+		"INSERT INTO source (id,batch_id,path) VALUES (2,1,'%s');\n"
 		"INSERT INTO exon VALUES (1,'GENE','chr2',1000,1100,'+','eg','ee1');\n"
 		"INSERT INTO exon VALUES (2,'GENE','chr2',1050,1200,'+','eg','ee2');\n"
 		"INSERT INTO exon VALUES (3,'GENE','chr2',2000,2100,'+','eg','ee3');\n"

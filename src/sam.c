@@ -228,6 +228,75 @@ sam_cram_reference_found (const char *path, const char *cram_reference)
 }
 
 /*
+ * A digest of what defines the alignments of 'path': The
+ * names and lengths of the references (@SQ), in order, and
+ * the read groups (@RG). Not the whole header: A conversion
+ * between BAM and CRAM, or a new header, adds @PG lines and
+ * changes UR or M5 tags, with the same alignments. Returns
+ * the MD5 as hexadecimal, or NULL when the header cannot be
+ * read
+ */
+char *
+sam_header_md5 (const char *path)
+{
+	assert (path != NULL);
+
+	kstring_t line = KS_INITIALIZE;
+	hts_md5_context *ctx = NULL;
+	unsigned char digest[16] = {};
+	char hex[33] = {};
+	samFile *fp = NULL;
+	bam_hdr_t *hdr = NULL;
+	char *len = NULL;
+	int i = 0;
+
+	fp = sam_open (path, "r");
+	if (fp == NULL)
+		return NULL;
+
+	hdr = sam_hdr_read (fp);
+	if (hdr == NULL)
+		{
+			sam_close (fp);
+			return NULL;
+		}
+
+	ctx = hts_md5_init ();
+	if (ctx == NULL)
+		log_fatal ("Failed to compute the MD5 of '%s'", path); // LCOV_EXCL_LINE: out of memory
+
+	for (i = 0; i < sam_hdr_nref (hdr); i++)
+		{
+			xasprintf (&len, "%" PRIhts_pos, sam_hdr_tid2len (hdr, i));
+
+			hts_md5_update (ctx, "@SQ\t", 4);
+			hts_md5_update (ctx, sam_hdr_tid2name (hdr, i),
+					strlen (sam_hdr_tid2name (hdr, i)));
+			hts_md5_update (ctx, "\t", 1);
+			hts_md5_update (ctx, len, strlen (len));
+			hts_md5_update (ctx, "\n", 1);
+
+			xfree (len);
+		}
+
+	for (i = 0; sam_hdr_find_line_pos (hdr, "RG", i, &line) == 0; i++)
+		{
+			hts_md5_update (ctx, line.s, line.l);
+			hts_md5_update (ctx, "\n", 1);
+		}
+
+	hts_md5_final (digest, ctx);
+	hts_md5_hex (hex, digest);
+
+	hts_md5_destroy (ctx);
+	ks_free (&line);
+	bam_hdr_destroy (hdr);
+	sam_close (fp);
+
+	return xstrdup (hex);
+}
+
+/*
  * Decode the CRAM 'fp' with the reference 'cram_reference',
  * if given. A SAM or BAM needs none: It is left untouched
  */

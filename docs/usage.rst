@@ -359,6 +359,12 @@ Command ``merge-call``
 and annotates them - parental gene, breakpoints, target site, poly-A tail,
 exon-exon junctions, retrocopy ends and predicted sequence - and genotypes each
 one at every sample, reading the alignment files again at the insertion site.
+Before any work, it checks that each alignment file is still the one
+``process-sample`` read: Its references (``@SQ`` names and lengths) and read
+groups (``@RG``) must match. Another file at the same path - realigned, or of
+another sample - stops the run, instead of being genotyped. A conversion
+between BAM and CRAM, or a new ``@PG`` line, keeps the same alignments and
+passes.
 
 Its arguments are the SQLite3 databases from ``process-sample``. Besides the
 :ref:`common options <common_options>`:

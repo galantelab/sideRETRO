@@ -668,6 +668,92 @@ START_TEST (test_sam_cram_reference_bad_header)
 }
 END_TEST
 
+START_TEST (test_sam_header_md5)
+{
+	char sam1[] = "/tmp/ponga_md5_1.sam-XXXXXX";
+	char sam2[] = "/tmp/ponga_md5_2.sam-XXXXXX";
+	char sam3[] = "/tmp/ponga_md5_3.sam-XXXXXX";
+	char sam4[] = "/tmp/ponga_md5_4.sam-XXXXXX";
+	char bam[] = "/tmp/ponga_md5.bam-XXXXXX";
+	char bad[] = "/tmp/ponga_md5_bad.bam-XXXXXX";
+	const char magic[] = "BAM\1";
+	int32_t l_text = 100;
+	BGZF *fp = NULL;
+	char *md5 = NULL;
+	char *md5_other = NULL;
+
+	// @SQ names and lengths, and @RG lines
+	write_file (sam1,
+			"@HD\tVN:1.6\tSO:coordinate\n"
+			"@SQ\tSN:chr1\tLN:1000\tM5:0123456789abcdef0123456789abcdef\n"
+			"@RG\tID:r1\tSM:s1\n"
+			"@PG\tID:bwa\tPN:bwa\n");
+
+	md5 = sam_header_md5 (sam1);
+	ck_assert_ptr_nonnull (md5);
+	ck_assert_str_eq (md5, "09f7c716ec6d87de712b215f9d573abc");
+
+	// Another @HD, @PG and no M5: The same alignments
+	write_file (sam2,
+			"@HD\tVN:1.4\n"
+			"@SQ\tSN:chr1\tLN:1000\n"
+			"@RG\tID:r1\tSM:s1\n"
+			"@PG\tID:samtools\tPN:samtools\n");
+
+	md5_other = sam_header_md5 (sam2);
+	ck_assert_str_eq (md5_other, md5);
+	xfree (md5_other);
+
+	// The same as BAM
+	close (xmkstemp (bam));
+	write_alignments (
+			"@SQ\tSN:chr1\tLN:1000\n"
+			"@RG\tID:r1\tSM:s1\n", bam, "wb");
+
+	md5_other = sam_header_md5 (bam);
+	ck_assert_str_eq (md5_other, md5);
+	xfree (md5_other);
+
+	// Another reference length, or another read group
+	write_file (sam3,
+			"@SQ\tSN:chr1\tLN:999\n"
+			"@RG\tID:r1\tSM:s1\n");
+
+	md5_other = sam_header_md5 (sam3);
+	ck_assert_str_ne (md5_other, md5);
+	xfree (md5_other);
+
+	write_file (sam4,
+			"@SQ\tSN:chr1\tLN:1000\n"
+			"@RG\tID:r1\tSM:s2\n");
+
+	md5_other = sam_header_md5 (sam4);
+	ck_assert_str_ne (md5_other, md5);
+	xfree (md5_other);
+
+	// No file, or a header cut short
+	ck_assert_ptr_null (sam_header_md5 ("/tmp/ponga_md5_none.bam"));
+
+	close (xmkstemp (bad));
+	fp = bgzf_open (bad, "w");
+	ck_assert_ptr_nonnull (fp);
+	ck_assert_int_eq (bgzf_write (fp, magic, 4), 4);
+	ck_assert_int_eq (bgzf_write (fp, &l_text, 4), 4);
+	ck_assert_int_eq (bgzf_write (fp, "@HD", 3), 3);
+	ck_assert_int_eq (bgzf_close (fp), 0);
+
+	ck_assert_ptr_null (sam_header_md5 (bad));
+
+	xfree (md5);
+	xunlink (sam1);
+	xunlink (sam2);
+	xunlink (sam3);
+	xunlink (sam4);
+	xunlink (bam);
+	xunlink (bad);
+}
+END_TEST
+
 START_TEST (test_sam_cram_reference)
 {
 	const char *sam_text =
@@ -958,6 +1044,7 @@ make_sam_suite (void)
 	tc_core = tcase_create ("Core");
 
 	tcase_add_test (tc_core, test_sam_check_format);
+	tcase_add_test (tc_core, test_sam_header_md5);
 	tcase_add_test (tc_core, test_sam_strerror);
 	tcase_add_test (tc_core, test_sam_load_index);
 	tcase_add_test (tc_core, test_sam_cram_reference);

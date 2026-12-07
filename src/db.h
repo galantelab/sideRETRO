@@ -25,7 +25,7 @@
 
 /* Database schema version */
 #define DB_SCHEMA_MAJOR_VERSION 0
-#define DB_SCHEMA_MINOR_VERSION 21
+#define DB_SCHEMA_MINOR_VERSION 22
 
 #define DB_DEFAULT_CACHE_SIZE 2000
 
@@ -83,7 +83,7 @@ void db_insert_batch (sqlite3_stmt *stmt, int id,
 
 sqlite3_stmt * db_prepare_source_stmt (sqlite3 *db);
 void db_insert_source (sqlite3_stmt *stmt, int id,
-		int batch_id, const char *path);
+		int batch_id, const char *path, const char *header_md5);
 
 sqlite3_stmt * db_prepare_alignment_stmt (sqlite3 *db);
 void db_insert_alignment (sqlite3_stmt *stmt, int id, const char *name,
