@@ -169,7 +169,7 @@ START_TEST (test_genotype)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 0, NULL);
+	genotype (stmt, intron_stmt, 2, 0, NULL, NULL);
 
 	// chr9 is not at the alignment headers, sorted (indexed)
 	// nor unsorted (linear search): Its retrocopy still gets a
@@ -192,6 +192,99 @@ START_TEST (test_genotype)
 	xunlink (db_file);
 	xunlink (bam_sorted_file);
 	xunlink (bam_unsorted_file);
+}
+END_TEST
+
+static char *
+genotype_dump (sqlite3 *db)
+{
+	sqlite3_stmt *stmt = NULL;
+	char *dump = NULL;
+
+	stmt = db_prepare (db,
+			"SELECT group_concat(v, ';') FROM (\n"
+			"	SELECT retrocopy_id || ',' || source_id || ',' || reference_depth\n"
+			"		|| ',' || alternate_depth || ',' || ho_ref_likelihood || ','\n"
+			"		|| he_likelihood || ',' || ho_alt_likelihood AS v\n"
+			"	FROM genotype\n"
+			"	ORDER BY retrocopy_id, source_id)");
+
+	ck_assert_int_eq (db_step (stmt), SQLITE_ROW);
+	dump = xstrdup (db_column_text (stmt, 0));
+	db_finalize (stmt);
+
+	return dump;
+}
+
+START_TEST (test_genotype_source_path)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char bam_sorted_file[] = "/tmp/ponga_sorted.bam.XXXXXX";
+	char bam_unsorted_file[] = "/tmp/ponga_unsorted.bam.XXXXXX";
+	char *moved_sorted = NULL;
+	char *moved_unsorted = NULL;
+	char *bai = NULL;
+	char *moved_bai = NULL;
+	char *expected = NULL;
+	char *dump = NULL;
+
+	sqlite3 *db = NULL;
+	sqlite3_stmt *stmt = NULL;
+	sqlite3_stmt *intron_stmt = NULL;
+	Hash *source_path = NULL;
+
+	db = create_db (db_file);
+	create_file (bam_sorted_file);
+	create_file (bam_unsorted_file);
+
+	populate_sorted_bam (bam_sorted_file);
+	populate_unsorted_bam (bam_unsorted_file);
+	populate_db (db, bam_sorted_file, bam_unsorted_file);
+
+	index_bam (bam_sorted_file);
+	stmt = db_prepare_genotype_stmt (db);
+	intron_stmt = db_prepare_intron_retention_stmt (db);
+
+	// At their paths at process-sample
+	genotype (stmt, intron_stmt, 2, 0, NULL, NULL);
+	expected = genotype_dump (db);
+
+	// Moved away, with the index: Read from the new paths
+	xasprintf (&moved_sorted, "%s.moved", bam_sorted_file);
+	xasprintf (&moved_unsorted, "%s.moved", bam_unsorted_file);
+	xasprintf (&bai, "%s.bai", bam_sorted_file);
+	xasprintf (&moved_bai, "%s.bai", moved_sorted);
+
+	ck_assert_int_eq (rename (bam_sorted_file, moved_sorted), 0);
+	ck_assert_int_eq (rename (bam_unsorted_file, moved_unsorted), 0);
+	ck_assert_int_eq (rename (bai, moved_bai), 0);
+
+	source_path = hash_new_full (str_hash, str_equal, xfree, xfree);
+	hash_insert (source_path, xstrdup (bam_sorted_file), xstrdup (moved_sorted));
+	hash_insert (source_path, xstrdup (bam_unsorted_file), xstrdup (moved_unsorted));
+
+	genotype (stmt, intron_stmt, 2, 0, NULL, source_path);
+	dump = genotype_dump (db);
+
+	ck_assert_str_eq (dump, expected);
+
+	hash_free (source_path);
+	xfree (expected);
+	xfree (dump);
+
+	db_finalize (stmt);
+	db_finalize (intron_stmt);
+	db_close (db);
+
+	xunlink (db_file);
+	xunlink (moved_sorted);
+	xunlink (moved_unsorted);
+	xunlink (moved_bai);
+
+	xfree (moved_sorted);
+	xfree (moved_unsorted);
+	xfree (bai);
+	xfree (moved_bai);
 }
 END_TEST
 
@@ -278,7 +371,7 @@ START_TEST (test_genotype_cram)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 0, moved);
+	genotype (stmt, intron_stmt, 2, 0, moved, NULL);
 
 	// As test_genotype
 	search_stmt = db_prepare (db,
@@ -329,7 +422,7 @@ START_TEST (test_genotype_cram_no_reference)
 
 	fill_clustering (db);
 	genotype (db_prepare_genotype_stmt (db),
-			db_prepare_intron_retention_stmt (db), 1, 0, NULL);
+			db_prepare_intron_retention_stmt (db), 1, 0, NULL, NULL);
 }
 END_TEST
 
@@ -370,7 +463,7 @@ START_TEST (test_genotype_deep)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 1, 0, NULL);
+	genotype (stmt, intron_stmt, 1, 0, NULL, NULL);
 
 	sqlite3_stmt *search_stmt = db_prepare (db,
 			"SELECT reference_depth, alternate_depth, ho_ref_likelihood,\n"
@@ -482,7 +575,7 @@ START_TEST (test_genotype_tsd)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 20, NULL);
+	genotype (stmt, intron_stmt, 2, 20, NULL, NULL);
 
 	// The same reference reads with and without the index
 	const int expected[] = {1, 1, 2, 1};
@@ -523,7 +616,7 @@ run_genotype_on (const char *path)
 	populate_db (db, path, path);
 	stmt = db_prepare_genotype_stmt (db);
 
-	genotype (stmt, db_prepare_intron_retention_stmt (db), 1, 0, NULL);
+	genotype (stmt, db_prepare_intron_retention_stmt (db), 1, 0, NULL, NULL);
 }
 
 START_TEST (test_genotype_intron)
@@ -625,7 +718,7 @@ START_TEST (test_genotype_intron)
 	stmt = db_prepare_genotype_stmt (db);
 	intron_stmt = db_prepare_intron_retention_stmt (db);
 
-	genotype (stmt, intron_stmt, 2, 20, NULL);
+	genotype (stmt, intron_stmt, 2, 20, NULL, NULL);
 
 	// The same counts with and without the index:
 	// A1, A2, A4 and A11 at the first intron, A8 at the second
@@ -661,7 +754,7 @@ START_TEST (test_genotype_intron)
 	db_finalize (search_stmt);
 
 	// Another run cleans the former counts
-	genotype (stmt, intron_stmt, 1, 20, NULL);
+	genotype (stmt, intron_stmt, 1, 20, NULL, NULL);
 
 	search_stmt = db_prepare (db, "SELECT COUNT(*) FROM intron_retention");
 	ck_assert_int_eq (db_step (search_stmt), SQLITE_ROW);
@@ -795,6 +888,7 @@ make_genotype_suite (void)
 	tc_core = tcase_create ("Core");
 
 	tcase_add_test (tc_core, test_genotype);
+	tcase_add_test (tc_core, test_genotype_source_path);
 	tcase_add_test (tc_core, test_genotype_cram);
 	tcase_add_test (tc_core, test_genotype_deep);
 	tcase_add_test (tc_core, test_genotype_intron);

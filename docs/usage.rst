@@ -488,6 +488,12 @@ Its arguments are the SQLite3 databases from ``process-sample``. Besides the
        ``process-sample``, as the genotyping reads the alignment files again.
        See :ref:`Dealing with CRAM format <cram>`
      - none
+   * - ``-s``, ``--source-path``
+     - File with the alignment files to genotype, when they are not at the
+       paths given to ``process-sample``: One sample per line, its path at
+       ``process-sample`` (or its file name) and the new path or URL,
+       separated by a tab. See :ref:`Moved alignment files <source_path>`
+     - none
 
 The databases can be given directly or at a list::
 
@@ -803,6 +809,25 @@ Public buckets need no credentials. For private ones, **htslib** takes the
 AWS credentials from the environment variables ``AWS_ACCESS_KEY_ID``,
 ``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``, or from
 :file:`~/.aws/credentials`.
+
+.. _source_path:
+
+Moved alignment files
+  ``merge-call`` reads the alignment files from the paths given to
+  ``process-sample``. When they moved - or ``process-sample`` read a local copy
+  of a remote file, deleted after it - ``--source-path`` gives the new path of
+  each sample, for this run only: The database keeps the old paths, and the
+  VCF the sample names. One sample per line, separated by a tab: Its path at
+  ``process-sample``, or just its file name, and its new path or URL. Lines
+  starting with ``#`` are comments::
+
+    # sample        new path
+    NA12878.final.cram  s3://1000genomes/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
+    /scratch/tmp/HG00096.final.cram  s3://1000genomes/1000G_2504_high_coverage/data/ERR3240114/HG00096.final.cram
+
+  A file name shared by two samples needs the full path. Each new file must
+  have the references (``@SQ``) and read groups (``@RG``) of the one read by
+  ``process-sample``: The same alignments, as BAM or CRAM.
 
 Signed URLs
   A signed URL (e.g. ``?X-Amz-Signature=...``) is valid for its own file only:

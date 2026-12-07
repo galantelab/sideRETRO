@@ -361,7 +361,8 @@ genotype_get_abnormal_scores (sqlite3_stmt *stmt, const int retrocopy_id,
 }
 
 static Hash *
-genotype_index_zygosity_data (sqlite3 *db, Hash *retrocopy_h)
+genotype_index_zygosity_data (sqlite3 *db, Hash *retrocopy_h,
+		Hash *source_path)
 {
 	log_trace ("Inside %s", __func__);
 
@@ -381,10 +382,12 @@ genotype_index_zygosity_data (sqlite3 *db, Hash *retrocopy_h)
 
 	int source_id = 0;
 	const char *path = NULL;
+	const char *new_path = NULL;
 
 	const char sql[] =
 		"SELECT id, path\n"
-		"FROM source";
+		"FROM source\n"
+		"ORDER BY id ASC";
 
 	log_debug ("Query schema:\n%s", sql);
 	stmt = db_prepare (db, sql);
@@ -401,6 +404,17 @@ genotype_index_zygosity_data (sqlite3 *db, Hash *retrocopy_h)
 		{
 			source_id = db_column_int (stmt, 0);
 			path = db_column_text (stmt, 1);
+
+			// The alignment file moved (merge-call --source-path)
+			new_path = source_path != NULL
+				? hash_lookup (source_path, path)
+				: NULL;
+
+			if (new_path != NULL)
+				{
+					log_info ("Genotype '%s' from '%s'", path, new_path);
+					path = new_path;
+				}
 
 			log_debug ("Index source path [%d] %s",
 					source_id, path);
@@ -964,7 +978,8 @@ zygosity (ZygosityData *zd)
 
 void
 genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
-		int threads, int phred_quality, const char *cram_reference)
+		int threads, int phred_quality, const char *cram_reference,
+		Hash *source_path)
 {
 	log_trace ("Inside %s", __func__);
 	assert (genotype_stmt != NULL
@@ -1006,7 +1021,7 @@ genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
 	log_debug ("Index the retrocopies by alignment file");
 
 	// SOURCE_ID => @ZYGOSITYDATA
-	zygosity_h = genotype_index_zygosity_data (db, retrocopy_h);
+	zygosity_h = genotype_index_zygosity_data (db, retrocopy_h, source_path);
 
 	// Iterator through sources
 	hash_iter_init (&itr, zygosity_h);

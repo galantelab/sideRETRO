@@ -20,8 +20,10 @@
 #define GENOTYPE_H
 
 #include "db.h"
+#include "hash.h"
 
 void genotype (sqlite3_stmt *genotype_stmt, sqlite3_stmt *intron_stmt,
-		int threads, int phred_quality, const char *cram_reference);
+		int threads, int phred_quality, const char *cram_reference,
+		Hash *source_path);
 
 #endif /* genotype.h */

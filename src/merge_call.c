@@ -113,6 +113,8 @@ struct _MergeCall
 	int          threads;
 	int          phred_quality;
 	const char  *cram_reference;
+	const char  *source_path_file;
+	Hash        *source_path;
 };
 
 typedef struct _MergeCall MergeCall;
@@ -465,7 +467,7 @@ run (MergeCall *mc)
 			log_info ("Run the genotyping step");
 			sam_warn_cram_reference_index (mc->cram_reference);
 			genotype (genotype_stmt, intron_stmt, mc->threads,
-					mc->phred_quality, mc->cram_reference);
+					mc->phred_quality, mc->cram_reference, mc->source_path);
 
 			// Commit
 			db_end_transaction (db);
@@ -595,6 +597,13 @@ print_usage (FILE *fp)
 		"                              REF_PATH and REF_CACHE, or by the tag 'UR' of\n"
 		"                              the CRAM header (a local file). SAM and BAM\n"
 		"                              files do not need it\n"
+		"   -s, --source-path          File with the alignment files to genotype,\n"
+		"                              when they are not at the paths given to\n"
+		"                              'process-sample': One sample per line, its\n"
+		"                              path at 'process-sample' (or its file name)\n"
+		"                              and the new path or URL, separated by a tab.\n"
+		"                              The database keeps the old paths, and the VCF\n"
+		"                              the sample names\n"
 		"\n",
 		PACKAGE_STRING, PACKAGE, pkg_len, ' ', pkg_len, ' ', pkg_len, ' ', pkg_len, ' ',
 		DEFAULT_OUTPUT_DIR, DEFAULT_PREFIX, DEFAULT_CACHE_SIZE, DEFAULT_EPS, DEFAULT_MIN_PTS,
@@ -640,6 +649,8 @@ merge_call_init (MergeCall *mc)
 		.max_tsd_del      = RETROCOPY_DEFAULT_MAX_TSD_DEL,
 		.fasta_file       = NULL,
 		.cram_reference   = NULL,
+		.source_path_file = NULL,
+		.source_path      = hash_new_full (str_hash, str_equal, xfree, xfree),
 		.threads          = DEFAULT_THREADS,
 		.phred_quality    = DEFAULT_PHRED_QUALITY
 	};
@@ -656,6 +667,7 @@ merge_call_destroy (MergeCall *mc)
 	gff_filter_free (mc->filter);
 	list_free (mc->attributes);
 	chr_std_free (mc->cs);
+	hash_free (mc->source_path);
 	logger_free (mc->logger);
 	xfree ((void *) mc->output_file);
 
@@ -667,12 +679,160 @@ merge_call_destroy (MergeCall *mc)
  * of the samples again - with their paths, or URLs,
  * as passed to process-sample
  */
-static int
-check_alignment_files (const char *db_file, const char *cram_reference)
+/*
+ * The paths of the samples of all databases, and their file
+ * names (with the extension): A file name of two samples is
+ * at 'amb_h', with the second path
+ */
+static void
+index_source_paths (const Array *db_files, Hash *path_h, Hash *name_h,
+		Hash *amb_h)
 {
 	sqlite3 *db = NULL;
 	sqlite3_stmt *stmt = NULL;
 	const char *path = NULL;
+	char *name = NULL;
+	int i = 0;
+
+	for (i = 0; i < array_len (db_files); i++)
+		{
+			db = db_open (array_get (db_files, i), SQLITE_OPEN_READONLY);
+			stmt = db_prepare (db, "SELECT path FROM source ORDER BY id");
+
+			while (db_step (stmt) == SQLITE_ROW)
+				{
+					path = db_column_text (stmt, 0);
+					hash_insert (path_h, xstrdup (path), NULL);
+
+					name = path_sample_name (path, 0);
+
+					if (hash_lookup (name_h, name) == NULL)
+						hash_insert (name_h, name, xstrdup (path));
+					else if (hash_lookup (amb_h, name) == NULL)
+						hash_insert (amb_h, name, xstrdup (path));
+					else
+						xfree (name);
+				}
+
+			db_finalize (stmt);
+			db_close (db);
+		}
+}
+
+/*
+ * The new paths of the samples (--source-path): One sample
+ * per line - its path at process-sample, or its file name -
+ * and its new path, separated by a tab. The database keeps
+ * the old paths
+ */
+static int
+load_source_path (MergeCall *mc)
+{
+	Hash *path_h = NULL;
+	Hash *name_h = NULL;
+	Hash *amb_h = NULL;
+	Hash *new_h = NULL;
+	FILE *fp = NULL;
+	char *line = NULL;
+	size_t n = 0;
+	char *tab = NULL;
+	const char *key = NULL;
+	const char *new_path = NULL;
+	const char *old_path = NULL;
+	const char *prev = NULL;
+	int num_line = 0;
+	int rc = 1;
+
+	path_h = hash_new_full (str_hash, str_equal, xfree, NULL);
+	name_h = hash_new_full (str_hash, str_equal, xfree, xfree);
+	amb_h = hash_new_full (str_hash, str_equal, xfree, xfree);
+	new_h = hash_new_full (str_hash, str_equal, xfree, xfree);
+
+	index_source_paths (mc->db_files, path_h, name_h, amb_h);
+
+	fp = xfopen (mc->source_path_file, "r");
+
+	while (rc && getline (&line, &n, fp) != -1)
+		{
+			num_line++;
+
+			// A file from Windows: CRLF
+			trimc (chomp (line), '\r');
+
+			if (line[0] == '\0' || line[0] == '#')
+				continue;
+
+			tab = strchr (line, '\t');
+
+			if (tab == NULL || tab == line || tab[1] == '\0')
+				{
+					fprintf (stderr, "%s: --source-path '%s': line %d: Expected a sample "
+							"and its new path, separated by a tab\n", PACKAGE,
+							mc->source_path_file, num_line);
+					rc = 0; break;
+				}
+
+			*tab = '\0';
+			key = line;
+			new_path = tab + 1;
+
+			// By its path at process-sample, or by its file name
+			if (hash_contains (path_h, key))
+				old_path = key;
+			else if ((prev = hash_lookup (amb_h, key)) != NULL)
+				{
+					fprintf (stderr, "%s: --source-path '%s': line %d: '%s' is the file of "
+							"'%s' and '%s': Give the path at process-sample\n", PACKAGE,
+							mc->source_path_file, num_line, key,
+							(char *) hash_lookup (name_h, key), prev);
+					rc = 0; break;
+				}
+			else if ((old_path = hash_lookup (name_h, key)) == NULL)
+				{
+					fprintf (stderr, "%s: --source-path '%s': line %d: '%s' is no sample "
+							"of the databases\n", PACKAGE, mc->source_path_file, num_line, key);
+					rc = 0; break;
+				}
+
+			if (hash_contains (mc->source_path, old_path))
+				{
+					fprintf (stderr, "%s: --source-path '%s': line %d: The sample '%s' "
+							"is given twice\n", PACKAGE, mc->source_path_file, num_line,
+							old_path);
+					rc = 0; break;
+				}
+
+			if ((prev = hash_lookup (new_h, new_path)) != NULL)
+				{
+					fprintf (stderr, "%s: --source-path '%s': line %d: The samples '%s' and "
+							"'%s' would read the same file '%s'\n", PACKAGE,
+							mc->source_path_file, num_line, prev, old_path, new_path);
+					rc = 0; break;
+				}
+
+			hash_insert (mc->source_path, xstrdup (old_path), xstrdup (new_path));
+			hash_insert (new_h, xstrdup (new_path), xstrdup (old_path));
+		}
+
+	xfree (line);
+	xfclose (fp);
+	hash_free (path_h);
+	hash_free (name_h);
+	hash_free (amb_h);
+	hash_free (new_h);
+
+	return rc;
+}
+
+static int
+check_alignment_files (const char *db_file, const char *cram_reference,
+		Hash *source_path)
+{
+	sqlite3 *db = NULL;
+	sqlite3_stmt *stmt = NULL;
+	const char *path = NULL;
+	const char *new_path = NULL;
+	char *file = NULL;
 	char *data = NULL;
 	char *header_md5 = NULL;
 	int format = 0;
@@ -685,14 +845,27 @@ check_alignment_files (const char *db_file, const char *cram_reference)
 		{
 			path = db_column_text (stmt, 0);
 
+			// The alignment file moved (--source-path): The messages
+			// name the file read and its sample
+			xfree (file);
+			new_path = hash_lookup (source_path, path);
+
+			if (new_path != NULL)
+				{
+					xasprintf (&file, "'%s' (sample '%s')", new_path, path);
+					path = new_path;
+				}
+			else
+				xasprintf (&file, "'%s'", path);
+
 			// Without the index, as 'data##idx##index'
 			xfree (data);
 			data = path_data (path);
 
 			if (!is_url (data) && !exists (data))
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': No such file\n",
-							PACKAGE, path, db_file);
+					fprintf (stderr, "%s: alignment file %s of the database '%s': No such file\n",
+							PACKAGE, file, db_file);
 					rc = 0; break;
 				}
 
@@ -700,22 +873,22 @@ check_alignment_files (const char *db_file, const char *cram_reference)
 
 			if (format < 0)
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': %s\n",
-							PACKAGE, path, db_file, sam_strerror (data, errno));
+					fprintf (stderr, "%s: alignment file %s of the database '%s': %s\n",
+							PACKAGE, file, db_file, sam_strerror (data, errno));
 					rc = 0;
 				}
 			else if (format == 0)
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': Not a SAM/BAM/CRAM file\n",
-							PACKAGE, path, db_file);
+					fprintf (stderr, "%s: alignment file %s of the database '%s': Not a SAM/BAM/CRAM file\n",
+							PACKAGE, file, db_file);
 					rc = 0;
 				}
 			else if (format == SAM_CHECK_CRAM
 					&& !sam_cram_reference_found (data, cram_reference))
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': A CRAM needs "
+					fprintf (stderr, "%s: alignment file %s of the database '%s': A CRAM needs "
 							"its reference: Pass --cram-reference, or set REF_PATH/REF_CACHE\n",
-							PACKAGE, path, db_file);
+							PACKAGE, file, db_file);
 					rc = 0;
 				}
 
@@ -731,21 +904,22 @@ check_alignment_files (const char *db_file, const char *cram_reference)
 
 			if (header_md5 == NULL)
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': "
-							"Failed to read its header\n", PACKAGE, path, db_file);
+					fprintf (stderr, "%s: alignment file %s of the database '%s': "
+							"Failed to read its header\n", PACKAGE, file, db_file);
 					rc = 0;
 				}
 			else if (strcmp (header_md5, db_column_text (stmt, 1)))
 				{
-					fprintf (stderr, "%s: alignment file '%s' of the database '%s': Not the "
+					fprintf (stderr, "%s: alignment file %s of the database '%s': Not the "
 							"file read by process-sample: Its references (@SQ) or read groups "
-							"(@RG) differ\n", PACKAGE, path, db_file);
+							"(@RG) differ\n", PACKAGE, file, db_file);
 					rc = 0;
 				}
 
 			xfree (header_md5);
 		}
 
+	xfree (file);
 	xfree (data);
 	db_finalize (stmt);
 	db_close (db);
@@ -805,7 +979,28 @@ merge_call_validate (MergeCall *mc)
 					rc = EXIT_FAILURE; goto Exit;
 				}
 
-			if (!check_alignment_files (db_file, mc->cram_reference))
+		}
+
+	// The new paths of the samples: Before their files are checked
+	if (mc->source_path_file != NULL)
+		{
+			if (!exists (mc->source_path_file))
+				{
+					fprintf (stderr, "%s: --source-path '%s': No such file\n",
+							PACKAGE, mc->source_path_file);
+					rc = EXIT_FAILURE; goto Exit;
+				}
+
+			if (!load_source_path (mc))
+				{
+					rc = EXIT_FAILURE; goto Exit;
+				}
+		}
+
+	for (i = 0; i < array_len (mc->db_files); i++)
+		{
+			if (!check_alignment_files (array_get (mc->db_files, i),
+						mc->cram_reference, mc->source_path))
 				{
 					rc = EXIT_FAILURE; goto Exit;
 				}
@@ -1069,6 +1264,10 @@ merge_call_print (const MergeCall *mc)
 		string_concat_printf (msg, "  --cram-reference='%s' \\\n",
 				mc->cram_reference);
 
+	if (mc->source_path_file != NULL)
+		string_concat_printf (msg, "  --source-path='%s' \\\n",
+				mc->source_path_file);
+
 	string_concat_printf (msg,
 		"  --parental-distance=%d \\\n"
 		"  --genotype-support=%d \\\n"
@@ -1122,6 +1321,7 @@ parse_merge_call_command_opt (int argc, char **argv)
 		{"max-tsd-del",        required_argument, 0, 'D'},
 		{"reference-file",     required_argument, 0, 'r'},
 		{"cram-reference",     required_argument, 0, 'R'},
+		{"source-path",        required_argument, 0, 's'},
 		{"phred-quality",      required_argument, 0, 'Q'},
 		{"threads",            required_argument, 0, 't'},
 		{0,                    0,                 0,  0 }
@@ -1135,7 +1335,7 @@ parse_merge_call_command_opt (int argc, char **argv)
 	int option_index = 0;
 	int c, i;
 
-	while ((c = getopt_long (argc, argv, "hqdIl:o:p:c:e:m:b:B:P:T:A:N:x:g:n:D:r:R:Q:t:i:", opt, &option_index)) >= 0)
+	while ((c = getopt_long (argc, argv, "hqdIl:o:p:c:e:m:b:B:P:T:A:N:x:g:n:D:r:R:s:Q:t:i:", opt, &option_index)) >= 0)
 		{
 			switch (c)
 				{
@@ -1273,6 +1473,11 @@ parse_merge_call_command_opt (int argc, char **argv)
 				case 'R':
 					{
 						mc.cram_reference = optarg;
+						break;
+					}
+				case 's':
+					{
+						mc.source_path_file = optarg;
 						break;
 					}
 				case '?':

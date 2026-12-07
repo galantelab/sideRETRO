@@ -402,6 +402,54 @@ def cases(t, sim):
           mc + ref + [db_with_source(P('ps/sim.db'), P('badhdr.db'), P('badhdr.bam'))],
           rc=FAIL, expect=["alignment file '%s' of the database '%s': Failed to read "
                            "its header" % (P('badhdr.bam'), P('badhdr.db'))])
+    # --source-path: The alignment file of ps5 is gone, moved
+    os.makedirs(P('moved'), exist_ok=True)
+    shutil.copy(P('sim.sam'), P('moved/sim_gone.sam'))
+    gone = [P('ps/sim.db'), P('ps5/out.db')]
+
+    def source_path(name, text):
+        with open(P(name), 'w') as fp:
+            fp.write(text)
+        return ['-s', P(name)]
+
+    t.run('mc: source-path not found', mc + ref + ['-s', 'ponga.tsv'] + gone,
+          rc=FAIL, expect=["--source-path 'ponga.tsv': No such file"])
+    t.run('mc: source-path line without a tab',
+          mc + ref + source_path('sp1.tsv', 'sim_gone.sam\n') + gone, rc=FAIL,
+          expect=['line 1: Expected a sample and its new path, separated by a tab'])
+    t.run('mc: source-path of no sample',
+          mc + ref + source_path('sp2.tsv', '# no sample\nponga.sam\t/x.sam\n') + gone,
+          rc=FAIL, expect=["line 2: 'ponga.sam' is no sample of the databases"])
+    for d in ('b', 'c', 'd'):
+        os.makedirs(P('sp/' + d), exist_ok=True)
+        shutil.copy(P('sim.sam'), P('sp/%s/ponga1.sam' % d))
+    t.run('mc: source-path file name of three samples',
+          mc + ref + source_path('sp3.tsv', 'ponga1.sam\t/x.sam\n')
+          + [db_with_source(P('ps/sim.db'), P('sp_%s.db' % d), P('sp/%s/ponga1.sam' % d))
+             for d in ('b', 'c', 'd')],
+          rc=FAIL,
+          expect=["line 1: 'ponga1.sam' is the file of", 'Give the path at process-sample'])
+    t.run('mc: source-path sample twice',
+          mc + ref + source_path('sp4.tsv', 'sim_gone.sam\t/x.sam\n%s\t/y.sam\n'
+                                 % P('sim_gone.sam')) + gone, rc=FAIL,
+          expect=["line 2: The sample '%s' is given twice" % P('sim_gone.sam')])
+    t.run('mc: source-path two samples, one file',
+          mc + ref + source_path('sp5.tsv', 'sim.sam\t%s\nsim_gone.sam\t%s\n'
+                                 % (P('moved/sim_gone.sam'), P('moved/sim_gone.sam')))
+          + gone, rc=FAIL, expect=['would read the same file'])
+    t.run('mc: source-path to another file',
+          mc + ref + source_path('sp6.tsv', 'sim_gone.sam\t%s\n' % P('sim_other.sam'))
+          + gone, rc=FAIL,
+          expect=["alignment file '%s' (sample '%s') of the database '%s': Not the file "
+                  "read by process-sample" % (P('sim_other.sam'), P('sim_gone.sam'),
+                                              P('ps5/out.db'))])
+    t.run('mc: source-path',
+          mc + ['-o', P('mc_sp')] + ref
+          + source_path('sp7.tsv', '# moved\n\nsim_gone.sam\t%s\r\n'
+                        % P('moved/sim_gone.sam')) + gone,
+          expect=["--source-path='%s'" % P('sp7.tsv'),
+                  "Genotype '%s' from '%s'" % (P('sim_gone.sam'), P('moved/sim_gone.sam')),
+                  'merge-call summary'])
     t.run('mc: CRAM without reference',
           mc + ref + [db_with_source(P('ps/sim.db'), P('cram.db'), P('ur_gone.cram'))],
           rc=FAIL, env=noref,
