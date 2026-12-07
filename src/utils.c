@@ -17,6 +17,7 @@
  */
 
 #include <stdio.h>
+#include <assert.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -260,6 +261,174 @@ path_sample_name (const char *path, int rm_ext)
 	xfree (data);
 
 	return name;
+}
+
+/*
+ * The directories and the file name of the alignment file
+ * 'path', as path_sample_name sees them: The last one is the
+ * file name without its extension
+ */
+static char **
+path_sample_components (const char *path, int *num)
+{
+	char **comps = NULL;
+	char *data = NULL;
+	char *start = NULL;
+	char *tok = NULL;
+	char *save = NULL;
+	char *dot = NULL;
+	int n = 0;
+
+	data = path_data (path);
+
+	if (is_url (data))
+		{
+			data[strcspn (data, strncmp (data, "s3", 2) ? "?#" : "?")] = '\0';
+			start = strstr (data, "://") + 3;
+		}
+	else
+		start = data;
+
+	comps = xcalloc (strlen (start) + 1, sizeof (char *));
+
+	for (tok = strtok_r (start, "/", &save); tok != NULL;
+			tok = strtok_r (NULL, "/", &save))
+		{
+			// 'a/./x.bam' is 'a/x.bam'
+			if (strcmp (tok, "."))
+				comps[n++] = xstrdup (tok);
+		}
+
+	// As path_file for a path without any name: '/'
+	if (n == 0)
+		comps[n++] = path_sample_name (path, 0);
+
+	dot = strrchr (comps[n - 1], '.');
+	if (dot != NULL && dot != comps[n - 1])
+		*dot = '\0';
+
+	xfree (data);
+
+	*num = n;
+	return comps;
+}
+
+/*
+ * The last 'k' components joined by '/'
+ */
+static char *
+path_sample_join (char **comps, int num, int k)
+{
+	char *name = NULL;
+	int i = 0;
+
+	for (i = num - k; i < num; i++)
+		{
+			if (name != NULL)
+				name = xstrdup_concat (name, "/");
+			name = xstrdup_concat (name, comps[i]);
+		}
+
+	return name;
+}
+
+/*
+ * The names of the samples of all the alignment files, for
+ * the VCF: Their file names, without the extension, as with
+ * path_sample_name. Samples with the same file name are told
+ * apart by their parent directories, as 'run1/final' and
+ * 'run2/final': Only the colliding ones get the directories,
+ * one at a time, until all names differ. Returns NULL when
+ * two paths cannot be told apart, even with all their
+ * directories - as '/a/x.bam' and 'a/x.bam', or the same file
+ * with another index - with their indexes at 'i1' and 'i2'
+ */
+char **
+path_sample_names (char * const *paths, int num, int *i1, int *i2)
+{
+	char ***comps = NULL;
+	char **names = NULL;
+	int *num_comps = NULL;
+	int *depth = NULL;
+	int *grow = NULL;
+	int collision = 0;
+	int stuck = 0;
+	int i = 0;
+	int j = 0;
+
+	assert (paths != NULL && num >= 0);
+
+	comps = xcalloc (num + 1, sizeof (char **));
+	names = xcalloc (num + 1, sizeof (char *));
+	num_comps = xcalloc (num + 1, sizeof (int));
+	depth = xcalloc (num + 1, sizeof (int));
+	grow = xcalloc (num + 1, sizeof (int));
+
+	for (i = 0; i < num; i++)
+		{
+			comps[i] = path_sample_components (paths[i], &num_comps[i]);
+			depth[i] = 1;
+			names[i] = path_sample_join (comps[i], num_comps[i], 1);
+		}
+
+	do
+		{
+			collision = 0;
+			memset (grow, 0, num * sizeof (int));
+
+			for (i = 0; i < num; i++)
+				for (j = i + 1; j < num; j++)
+					{
+						if (strcmp (names[i], names[j]))
+							continue;
+
+						// Neither has a parent directory left
+						if (depth[i] == num_comps[i] && depth[j] == num_comps[j])
+							{
+								stuck = 1;
+								*i1 = i;
+								*i2 = j;
+								goto RET;
+							}
+
+						collision = 1;
+						grow[i] = grow[j] = 1;
+					}
+
+			for (i = 0; i < num; i++)
+				{
+					if (!grow[i] || depth[i] == num_comps[i])
+						continue;
+
+					depth[i]++;
+					xfree (names[i]);
+					names[i] = path_sample_join (comps[i], num_comps[i], depth[i]);
+				}
+		}
+	while (collision);
+
+RET:
+	for (i = 0; i < num; i++)
+		{
+			for (j = 0; j < num_comps[i]; j++)
+				xfree (comps[i][j]);
+			xfree (comps[i]);
+		}
+
+	xfree (comps);
+	xfree (num_comps);
+	xfree (depth);
+	xfree (grow);
+
+	if (stuck)
+		{
+			for (i = 0; i < num; i++)
+				xfree (names[i]);
+			xfree (names);
+			return NULL;
+		}
+
+	return names;
 }
 
 char *

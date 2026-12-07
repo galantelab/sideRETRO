@@ -265,6 +265,9 @@ def cases(t, sim):
           expect=["alignment file '%s': Not a SAM/BAM/CRAM file" % P('ref.fa')])
     t.run('ps: alignment URL scheme not supported', ps + ann + ['ponga://x/sim.bam'],
           rc=FAIL, expect=["alignment file 'ponga://x/sim.bam': Protocol not supported"])
+    t.run('ps: the same file by two paths', ps + ann + sam
+          + [os.path.join(t.d, '.', 'sim.sam')], rc=FAIL,
+          expect=['The same name at the VCF', 'Pass each sample only once'])
     t.run('ps: annotation not GTF', ps + ['-a', P('ref.fa')] + sam, rc=FAIL,
           expect=["annotation file '%s': Not a GTF/GFF3 file" % P('ref.fa')])
     t.run('ps: annotation not BED', ps + ['-a', P('notbed.bed')] + sam, rc=FAIL,
@@ -433,9 +436,9 @@ def cases(t, sim):
     t.run('mc: run with BED blacklist, two databases',
           mc + ['-o', P('mc2'), '-B', P('black.bed')] + db + [P('ps2/out.db')],
           expect=['Databases                2'])
-    # The samples by name, not by path nor by database:
-    # 'ponga2' comes first at both. Two 'ponga1', from
-    # other directories, keep their order
+    # The samples by name, not by path nor by database.
+    # Two 'ponga1', from other directories, are told apart
+    # by them: 'b/ponga1' and 'c/ponga1'
     for d in ('a', 'b', 'c'):
         os.makedirs(P('order/' + d), exist_ok=True)
     shutil.copy(P('sim.sam'), P('order/a/ponga2.sam'))
@@ -446,8 +449,9 @@ def cases(t, sim):
           + [db_with_source(P('ps/sim.db'), P('order_a.db'), P('order/a/ponga2.sam')),
              db_with_source(P('ps/sim.db'), P('order_c.db'), P('order/c/ponga1.sam')),
              db_with_source(P('ps/sim.db'), P('order_b.db'), P('order/b/ponga1.sam'))],
-          expect=['   ponga1                   1\n   ponga1                   1\n'
-                  '   ponga2                   1\n'])
+          expect=['   b/ponga1                 1\n   c/ponga1                 1\n'
+                  '   ponga2                   1\n',
+                  "'%s' at the VCF" % 'b/ponga1'])
     shutil.copy(P('ps/sim.db'), P('inplace.db'))
     with open(P('dbs.txt'), 'w') as fp:
         fp.write(P('inplace.db') + '\n')

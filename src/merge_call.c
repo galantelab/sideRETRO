@@ -156,21 +156,16 @@ sample_count_free (SampleCount *sc)
 }
 
 /*
- * The samples by their names, then by their order at
- * process-sample - as at the VCF header of make-vcf
+ * The samples by their names - unique, as at the VCF
+ * header of make-vcf
  */
 static int
 sample_count_cmp (const void *p1, const void *p2)
 {
 	const SampleCount *s1 = * (SampleCount * const *) p1;
 	const SampleCount *s2 = * (SampleCount * const *) p2;
-	int cmp = 0;
 
-	cmp = strcmp (s1->name, s2->name);
-	if (cmp != 0)
-		return cmp;
-
-	return (s1->id > s2->id) - (s1->id < s2->id);
+	return strcmp (s1->name, s2->name);
 }
 
 static void
@@ -180,7 +175,11 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 	Summary *s = NULL;
 	sqlite3_stmt *stmt = NULL;
 	Array *samples = NULL;
+	Array *paths = NULL;
 	SampleCount *sc = NULL;
+	char **names = NULL;
+	int i1 = 0;
+	int i2 = 0;
 	char b1[SUMMARY_NUM_LEN] = {};
 	char b2[SUMMARY_NUM_LEN] = {};
 	long n = 0;
@@ -239,6 +238,7 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 	summary_section (s, "Retrocopies by sample (with alternate reads)");
 
 	samples = array_new ((DestroyNotify) sample_count_free);
+	paths = array_new (xfree);
 
 	stmt = db_prepare (db,
 			"SELECT s.id, s.path, COUNT(g.retrocopy_id)\n"
@@ -253,13 +253,28 @@ print_summary (const MergeCall *mc, sqlite3 *db, const char *db_file,
 			sc = xcalloc (1, sizeof (SampleCount));
 
 			sc->id = db_column_int (stmt, 0);
-			sc->name = path_sample_name (db_column_text (stmt, 1), 1);
 			sc->n = db_column_int64 (stmt, 2);
 
 			array_add (samples, sc);
+			array_add (paths, xstrdup (db_column_text (stmt, 1)));
 		}
 
 	db_finalize (stmt);
+
+	// The names at the VCF: Two paths of the same file
+	// were refused when merging
+	names = path_sample_names ((char **) array_data (paths),
+			array_len (paths), &i1, &i2);
+	assert (names != NULL);
+
+	for (i = 0; i < array_len (samples); i++)
+		{
+			sc = array_get (samples, i);
+			sc->name = names[i];
+		}
+
+	xfree (names);
+	array_free (paths, 1);
 
 	array_sort (samples, sample_count_cmp);
 

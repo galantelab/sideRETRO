@@ -559,7 +559,10 @@ process_sample_validate (ProcessSample *ps)
 {
 	int rc = EXIT_SUCCESS;
 	char *data = NULL;
+	char **names = NULL;
 	int format = 0;
+	int i1 = 0;
+	int i2 = 0;
 	int i = 0;
 
 	/*
@@ -746,6 +749,24 @@ process_sample_validate (ProcessSample *ps)
 
 	// Avoid to include repetitive files
 	array_uniq (ps->sam_files, cmpstringp);
+
+	// The VCF names the samples by their file names, and
+	// by their directories when the file names collide
+	names = path_sample_names ((char **) array_data (ps->sam_files),
+			array_len (ps->sam_files), &i1, &i2);
+
+	if (names == NULL)
+		{
+			fprintf (stderr, "%s: alignment files '%s' and '%s': The same name at the VCF, "
+					"even with their directories: Pass each sample only once\n", PACKAGE,
+					(char *) array_get (ps->sam_files, i1),
+					(char *) array_get (ps->sam_files, i2));
+			rc = EXIT_FAILURE; goto Exit;
+		}
+
+	for (i = 0; i < array_len (ps->sam_files); i++)
+		xfree (names[i]);
+	xfree (names);
 
 	// If it's silent and no log file
 	// was passed, then set log_level

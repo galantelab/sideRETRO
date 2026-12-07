@@ -76,7 +76,9 @@ separated by **comma**, as usual for VCF: ``PG``, ``PGALT``,
 |            | :ref:`FORMAT fields <format_fields>`. The samples are       |
 |            | sorted by name - the file name, without its directory or    |
 |            | extension - so the same files give the same order, local or |
-|            | remote                                                      |
+|            | remote. Samples with the same file name get their parent    |
+|            | directories until the names differ, as ``run1/final`` and   |
+|            | ``run2/final``                                              |
 +------------+-------------------------------------------------------------+
 
 .. note::

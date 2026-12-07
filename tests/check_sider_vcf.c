@@ -988,8 +988,10 @@ START_TEST (test_vcf_sample_order)
 	/*
 	* The order of the paths (process-sample) is not the
 	* order of the names: 'ponga2' is the first path, and
-	* 'ponga1' a URL, twice. Their depths tell them apart,
-	* and their reads (q1 to q3) at the read names
+	* 'ponga1' twice, a URL and a local file. Their
+	* directories tell them apart - 'bucket/ponga1' and
+	* 'zz/ponga1' - with their depths and their reads (q1 to
+	* q3) at the read names
 	*/
 	const char sql[] =
 		"BEGIN TRANSACTION;\n"
@@ -1032,8 +1034,8 @@ START_TEST (test_vcf_sample_order)
 	fill_clustering (db);
 	vcf (db, vcf_file, &opt);
 
-	// By name, then by the order at process-sample
-	ck_assert (grep_vcf_header (vcf_file, "\tFORMAT\tponga1\tponga1\tponga2\n"));
+	// By name
+	ck_assert (grep_vcf_header (vcf_file, "\tFORMAT\tbucket/ponga1\tponga2\tzz/ponga1\n"));
 
 	// The genotypes follow the header
 	fp = xfopen (vcf_file, "r");
@@ -1049,17 +1051,17 @@ START_TEST (test_vcf_sample_order)
 	c3 = strstr (line, ":9,0:");
 
 	ck_assert (c1 != NULL && c2 != NULL && c3 != NULL);
-	ck_assert (c1 < c2 && c2 < c3);
+	ck_assert (c1 < c3 && c3 < c2);
 
 	// The read names follow the header too
 	fp = xfopen (rnames_file, "r");
 	ck_assert (getline (&line, &n, fp) != -1 && line[0] == '#');
 	ck_assert (getline (&line, &n, fp) != -1);
-	ck_assert_str_eq (line, "RTC000001\tponga1\tq2\tdiscordant\n");
-	ck_assert (getline (&line, &n, fp) != -1);
-	ck_assert_str_eq (line, "RTC000001\tponga1\tq3\tdiscordant\n");
+	ck_assert_str_eq (line, "RTC000001\tbucket/ponga1\tq2\tdiscordant\n");
 	ck_assert (getline (&line, &n, fp) != -1);
 	ck_assert_str_eq (line, "RTC000001\tponga2\tq1\tdiscordant\n");
+	ck_assert (getline (&line, &n, fp) != -1);
+	ck_assert_str_eq (line, "RTC000001\tzz/ponga1\tq3\tdiscordant\n");
 	ck_assert (getline (&line, &n, fp) == -1);
 	xfclose (fp);
 
@@ -1694,6 +1696,36 @@ START_TEST (test_vcf_pgmates)
 }
 END_TEST
 
+START_TEST (test_vcf_same_name_fail)
+{
+	char db_file[] = "/tmp/ponga.db.XXXXXX";
+	char vcf_file[] = "/tmp/ponga.vcf.XXXXXX";
+	char fasta_file[] = "/tmp/ponga.fa.XXXXXX";
+	sqlite3 *db = NULL;
+
+	db = create_db (db_file);
+	create_vcf (vcf_file);
+	create_fasta (fasta_file);
+	populate_db (db);
+
+	// Two samples the VCF cannot tell apart, even with their
+	// directories: process-sample and merge-call refuse them
+	db_exec (db, "INSERT INTO source VALUES (2,1,'./PONGA')");
+
+	VCFOption opt = {
+		.min_tsd = VCF_DEFAULT_MIN_TSD,
+		.fasta_file = fasta_file,
+		.min_qual = VCF_DEFAULT_MIN_QUAL,
+		.min_mapq = VCF_DEFAULT_MIN_MAPQ,
+		.min_sr = VCF_DEFAULT_MIN_SR,
+		.max_tsd = VCF_DEFAULT_MAX_TSD
+	};
+
+	fill_clustering (db);
+	vcf (db, vcf_file, &opt);
+}
+END_TEST
+
 START_TEST (test_vcf_no_genotype_fail)
 {
 	char db_file[] = "/tmp/ponga.db.XXXXXX";
@@ -1784,6 +1816,7 @@ make_vcf_suite (void)
 	/* Abort test case */
 	tc_abort = tcase_create ("Abort");
 
+	tcase_add_exit_test (tc_abort, test_vcf_same_name_fail,   EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_vcf_no_genotype_fail, EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_vcf_primary_regex_fail, EXIT_FAILURE);
 	tcase_add_exit_test (tc_abort, test_vcf_reference_fail,     EXIT_FAILURE);

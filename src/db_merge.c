@@ -17,11 +17,13 @@
  */
 
 #include <assert.h>
+#include <string.h>
 #include <sys/stat.h>
 #include "wrapper.h"
 #include "utils.h"
 #include "log.h"
 #include "hash.h"
+#include "array.h"
 #include "db_merge.h"
 
 #define NUM_TABLES 5
@@ -352,12 +354,11 @@ count_exons (sqlite3 *db)
 
 static void
 index_sources (sqlite3 *db, const char *db_file, Hash *path_h,
-		Hash *name_h)
+		Array *paths)
 {
 	sqlite3_stmt *stmt = NULL;
 	const char *path = NULL;
 	const char *prev = NULL;
-	char *name = NULL;
 
 	stmt = db_prepare (db, "SELECT path FROM source");
 
@@ -373,19 +374,7 @@ index_sources (sqlite3 *db, const char *db_file, Hash *path_h,
 						"Merge each sample only once", path, prev, db_file);
 
 			hash_insert (path_h, xstrdup (path), xstrdup (db_file));
-
-			// The VCF names the samples by their file names
-			name = path_sample_name (path, 1);
-			prev = hash_lookup (name_h, name);
-
-			if (prev != NULL)
-				{
-					log_warn ("The samples '%s' and '%s' have the same name '%s' "
-							"at the VCF", prev, path, name);
-					xfree (name);
-				}
-			else
-				hash_insert (name_h, name, xstrdup (path));
+			array_add (paths, xstrdup (path));
 		}
 
 	db_finalize (stmt);
@@ -397,14 +386,17 @@ check_sources (sqlite3 *db, const char *db_file, int argc, char **argv,
 {
 	sqlite3 *db2 = NULL;
 	Hash *path_h = NULL;
-	Hash *name_h = NULL;
+	Array *paths = NULL;
+	char **names = NULL;
+	int i1 = 0;
+	int i2 = 0;
 	int i = 0;
 
 	path_h = hash_new_full (str_hash, str_equal, xfree, xfree);
-	name_h = hash_new_full (str_hash, str_equal, xfree, xfree);
+	paths = array_new (xfree);
 
 	// The samples already at the output database (--in-place)
-	index_sources (db, db_file, path_h, name_h);
+	index_sources (db, db_file, path_h, paths);
 
 	for (i = 0; i < argc; i++)
 		{
@@ -412,12 +404,34 @@ check_sources (sqlite3 *db, const char *db_file, int argc, char **argv,
 				continue;
 
 			db2 = db_connect (argv[i]);
-			index_sources (db2, argv[i], path_h, name_h);
+			index_sources (db2, argv[i], path_h, paths);
 			db_close (db2);
 		}
 
+	/*
+	* The VCF names the samples by their file names: The
+	* ones with the same file name are told apart by their
+	* directories
+	*/
+	names = path_sample_names ((char **) array_data (paths),
+			array_len (paths), &i1, &i2);
+
+	if (names == NULL)
+		log_fatal ("The samples '%s' and '%s' have the same name at the VCF, "
+				"even with their directories: Merge each sample only once",
+				(char *) array_get (paths, i1), (char *) array_get (paths, i2));
+
+	for (i = 0; i < array_len (paths); i++)
+		{
+			if (strchr (names[i], '/') != NULL)
+				log_warn ("The sample '%s' shares its file name with other samples: "
+						"It is '%s' at the VCF", (char *) array_get (paths, i), names[i]);
+			xfree (names[i]);
+		}
+
+	xfree (names);
+	array_free (paths, 1);
 	hash_free (path_h);
-	hash_free (name_h);
 }
 
 /*

@@ -241,8 +241,8 @@ vcf_header_free (VCFHeader *h)
 }
 
 /*
- * The samples by their names, then by their order at
- * process-sample: Not by their paths, which differ for
+ * The samples by their names - unique, see
+ * path_sample_names: Not by their paths, which differ for
  * the same samples read from another place - as a URL
  */
 static int
@@ -250,13 +250,8 @@ vcf_header_cmp (const void *p1, const void *p2)
 {
 	const VCFHeader *h1 = * (VCFHeader * const *) p1;
 	const VCFHeader *h2 = * (VCFHeader * const *) p2;
-	int cmp = 0;
 
-	cmp = strcmp (h1->name, h2->name);
-	if (cmp != 0)
-		return cmp;
-
-	return (h1->id > h2->id) - (h1->id < h2->id);
+	return strcmp (h1->name, h2->name);
 }
 
 static List *
@@ -267,11 +262,12 @@ vcf_get_header_line (sqlite3 *db)
 	sqlite3_stmt *stmt = NULL;
 	VCFHeader *h = NULL;
 	Array *headers = NULL;
+	Array *paths = NULL;
 	List *hl = NULL;
 
-	int id = 0;
-	const char *path = NULL;
-	char *basename = NULL;
+	char **names = NULL;
+	int i1 = 0;
+	int i2 = 0;
 	int i = 0;
 
 	const char sql[] =
@@ -280,6 +276,7 @@ vcf_get_header_line (sqlite3 *db)
 		"ORDER BY id ASC";
 
 	headers = array_new (NULL);
+	paths = array_new (xfree);
 	hl = list_new ((DestroyNotify) vcf_header_free);
 
 	log_debug ("Query schema:\n%s", sql);
@@ -287,16 +284,29 @@ vcf_get_header_line (sqlite3 *db)
 
 	while (db_step (stmt) == SQLITE_ROW)
 		{
-			id   = db_column_int  (stmt, 0);
-			path = db_column_text (stmt, 1);
-
-			basename = path_sample_name (path, 1);
-
-			h = vcf_header_new (id, basename);
-			array_add (headers, h);
+			array_add (headers, vcf_header_new (db_column_int (stmt, 0), NULL));
+			array_add (paths, xstrdup (db_column_text (stmt, 1)));
 		}
 
 	db_finalize (stmt);
+
+	// The samples with the same file name get their directories
+	names = path_sample_names ((char **) array_data (paths),
+			array_len (paths), &i1, &i2);
+
+	if (names == NULL)
+		log_fatal ("The samples '%s' and '%s' have the same name at the VCF, "
+				"even with their directories: Pass each sample only once",
+				(char *) array_get (paths, i1), (char *) array_get (paths, i2));
+
+	for (i = 0; i < array_len (headers); i++)
+		{
+			h = array_get (headers, i);
+			h->name = names[i];
+		}
+
+	xfree (names);
+	array_free (paths, 1);
 
 	array_sort (headers, vcf_header_cmp);
 

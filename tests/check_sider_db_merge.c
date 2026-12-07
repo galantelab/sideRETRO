@@ -226,6 +226,22 @@ START_TEST (test_db_merge_same_sample)
 }
 END_TEST
 
+START_TEST (test_db_merge_same_name_fail)
+{
+	// Two samples the VCF cannot tell apart, even with
+	// their directories
+	char db_path1[] = "/tmp/ponga1.db.XXXXXX";
+	char db_path2[] = "/tmp/ponga2.db.XXXXXX";
+	char *db_paths[] = {db_path1, db_path2};
+
+	create_db_sample (db_path1, "/data/ponga.bam");
+	create_db_sample (db_path2, "data/ponga.bam");
+
+	sqlite3 *db = db_create (":memory:");
+	db_merge (db, 2, db_paths);
+}
+END_TEST
+
 START_TEST (test_db_merge_warnings)
 {
 	char db_path1[] = "/tmp/ponga1.db.XXXXXX";
@@ -233,7 +249,8 @@ START_TEST (test_db_merge_warnings)
 	char *db_paths[] = {db_path1, db_path2};
 	sqlite3 *db2 = NULL;
 
-	// The same sample name from different paths, and a
+	// The same file name from different directories (they
+	// are 'data1/ponga' and 'data2/ponga' at the VCF), and a
 	// database with one more exon (another annotation):
 	// Warnings only
 	create_db_sample (db_path1, "/data1/ponga.bam");
@@ -278,6 +295,7 @@ make_db_merge_suite (void)
 	tc_abort = tcase_create ("Abort");
 
 	tcase_add_exit_test (tc_abort, test_db_merge_same_sample, EXIT_FAILURE);
+	tcase_add_exit_test (tc_abort, test_db_merge_same_name_fail, EXIT_FAILURE);
 	suite_add_tcase (s, tc_abort);
 
 	return s;

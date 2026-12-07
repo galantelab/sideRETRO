@@ -284,6 +284,82 @@ START_TEST (test_path_sample_name)
 }
 END_TEST
 
+static void
+check_sample_names (char * const *paths, int num, const char **expected)
+{
+	char **names = NULL;
+	int i1 = -1;
+	int i2 = -1;
+	int i = 0;
+
+	names = path_sample_names (paths, num, &i1, &i2);
+	ck_assert_ptr_nonnull (names);
+
+	for (i = 0; i < num; i++)
+		{
+			ck_assert_str_eq (names[i], expected[i]);
+			xfree (names[i]);
+		}
+
+	xfree (names);
+}
+
+START_TEST (test_path_sample_names)
+{
+	char **names = NULL;
+	int i1 = -1;
+	int i2 = -1;
+
+	// Unique file names: As path_sample_name
+	char *p1[] = {"/a/x.cram", "s3://b/d/y.bam?versionId=2"};
+	const char *e1[] = {"x", "y"};
+	check_sample_names (p1, 2, e1);
+
+	// The colliding ones get their directories
+	char *p2[] = {"/d/run1/final.cram", "/d/run2/final.cram", "/e/other.bam"};
+	const char *e2[] = {"run1/final", "run2/final", "other"};
+	check_sample_names (p2, 3, e2);
+
+	// One directory at a time, until all differ
+	char *p3[] = {"/r1/s/final.cram", "/r2/s/final.cram", "/r3/t/final.cram"};
+	const char *e3[] = {"r1/s/final", "r2/s/final", "t/final"};
+	check_sample_names (p3, 3, e3);
+
+	// A file without directories keeps its name
+	char *p4[] = {"x.cram", "/a/x.cram"};
+	const char *e4[] = {"x", "a/x"};
+	check_sample_names (p4, 2, e4);
+
+	// URLs: By their keys, without the query; and './'
+	char *p5[] = {"s3://b/ERR1/NA1.final.cram",
+		"s3://b/ERR2/NA1.final.cram?versionId=3", "a/./NA1.final.cram"};
+	const char *e5[] = {"ERR1/NA1.final", "ERR2/NA1.final", "a/NA1.final"};
+	check_sample_names (p5, 3, e5);
+
+	// A path without a name
+	char *p6[] = {"/", "/a.bam"};
+	const char *e6[] = {"/", "a"};
+	check_sample_names (p6, 2, e6);
+
+	// No sample at all
+	names = path_sample_names (p1, 0, &i1, &i2);
+	ck_assert_ptr_nonnull (names);
+	xfree (names);
+
+	// Not told apart, even with all their directories
+	char *p7[] = {"/b/y.bam", "/a/x.bam", "a/x.bam"};
+	ck_assert_ptr_null (path_sample_names (p7, 3, &i1, &i2));
+	ck_assert_int_eq (i1, 1);
+	ck_assert_int_eq (i2, 2);
+
+	// The same file with another index
+	char *p8[] = {"/a/x.bam##idx##/a/x.bai", "/a/x.bam##idx##/b/x.bai"};
+	ck_assert_ptr_null (path_sample_names (p8, 2, &i1, &i2));
+	ck_assert_int_eq (i1, 0);
+	ck_assert_int_eq (i2, 1);
+}
+END_TEST
+
 START_TEST (test_which)
 {
 	ck_assert_int_eq (which ("wc"), 1);
@@ -510,6 +586,7 @@ make_utils_suite (void)
 	tcase_add_test (tc_core, test_path_file);
 	tcase_add_test (tc_core, test_path_data);
 	tcase_add_test (tc_core, test_path_sample_name);
+	tcase_add_test (tc_core, test_path_sample_names);
 	tcase_add_test (tc_core, test_which);
 	tcase_add_test (tc_core, test_exists);
 	tcase_add_test (tc_core, test_is_url);
