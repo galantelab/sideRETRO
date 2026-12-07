@@ -823,15 +823,26 @@ working directory. The URLs are kept at the database, so ``merge-call`` must
 be able to reach them as well.
 
 A remote request may fail now and then - a busy server, a dropped
-connection - and with many samples, it happens. So a failed opening of a
-remote file, of its header or of its index is tried again: by **htslib**, 3
-times within 3.5s, and then by **sideRETRO**, 4 times, waiting 2s, 4s, 8s and
-16s, with a warning each time. A missing file (404, or 403 as S3 answers for
-a missing key) is not tried again. Both are set by environment variables:
-``HTS_RETRY_MAX`` and ``HTS_RETRY_DELAY`` (the first wait, in milliseconds)
-for htslib, ``SIDER_RETRY_MAX`` and ``SIDER_RETRY_DELAY`` for sideRETRO::
+connection - and with many samples, it happens. So a failed request is tried
+again by **htslib**: 10 times, waiting 1s, 2s, 4s ... up to 60s - about 5
+minutes - with a warning each time. A connection dropped in the middle of the
+reading is taken up again where it stopped. A failed opening of a remote
+file, of its header or of its index is then tried again by **sideRETRO**, 2
+times, waiting 2s and 4s - also when the name of the server fails to be
+resolved, which **htslib** does not try again. A missing file (404, or 403 as
+S3 answers for a missing key) is not tried again.
 
-  $ SIDER_RETRY_MAX=6 SIDER_RETRY_DELAY=5000 sider merge-call ...
+Both are set by environment variables: ``HTS_RETRY_MAX``, ``HTS_RETRY_DELAY``
+(the first wait, in milliseconds) and ``HTS_RETRY_MAX_DELAY`` (the longest
+wait) for **htslib**, ``SIDER_RETRY_MAX`` and ``SIDER_RETRY_DELAY`` for
+**sideRETRO**. Without them, **sideRETRO** sets the ones of **htslib** above,
+instead of its defaults (3 times within 3.5s). The option ``--debug`` shows
+the values in use::
+
+  $ HTS_RETRY_MAX=20 SIDER_RETRY_MAX=4 sider merge-call ...
+
+If a remote file still fails in the middle of the reading, the run stops
+with the reason - as ``Input/output error`` - and may be run again.
 
 A remote file without index is read whole by ``merge-call``, with a warning.
 But an index that exists and still fails to be read is an error, checked

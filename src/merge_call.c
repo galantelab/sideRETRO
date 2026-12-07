@@ -322,6 +322,8 @@ run (MergeCall *mc)
 	char *db_file = NULL;
 	time_t start = time (NULL);
 
+	sam_log_retry ();
+
 	// Merge all databases
 	if (mc->output_file != NULL)
 		{
@@ -1535,6 +1537,9 @@ parse_merge_call_command_opt (int argc, char **argv)
 	// --input-file
 	if (mc.input_file != NULL)
 		read_file_lines (mc.db_files, mc.input_file);
+
+	// The retries of htslib: Before any remote file opened
+	sam_set_retry_defaults ();
 
 	// Validate and init logger
 	rc = merge_call_validate (&mc);

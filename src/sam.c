@@ -33,8 +33,13 @@
 #include "log.h"
 #include "sam.h"
 
-#define SAM_RETRY_MAX     4
+#define SAM_RETRY_MAX     2
 #define SAM_RETRY_DELAY   2000
+
+// The retries of htslib: About 5 min of a dropped connection
+#define SAM_HTS_RETRY_MAX         "10"
+#define SAM_HTS_RETRY_DELAY       "1000"
+#define SAM_HTS_RETRY_MAX_DELAY   "60000"
 
 /*
  * A missing remote file: 404 or 410 (ENOENT) - or 401, 403
@@ -73,6 +78,56 @@ retry_env (const char *name, long value)
 	v = strtol (env, &end, 10);
 
 	return *end == '\0' && v >= 0 ? v : value;
+}
+
+static void
+retry_default (const char *name, const char *value)
+{
+	const char *env = getenv (name);
+
+	if ((env == NULL || *env == '\0') && setenv (name, value, 1) < 0)
+		log_errno_fatal ("Failed to set '%s'", name); // LCOV_EXCL_LINE: Out of memory
+}
+
+/*
+ * The retries of htslib (hfile_libcurl): Read from the
+ * environment at each remote file opened - no function
+ * sets them. Its defaults (3 times within 3.5s) do not
+ * outlast a connection dropped for a few minutes: 10
+ * times, waiting 1s, 2s, 4s ... up to 60s. The ones set
+ * by the user are kept
+ */
+void
+sam_set_retry_defaults (void)
+{
+	retry_default ("HTS_RETRY_MAX", SAM_HTS_RETRY_MAX);
+	retry_default ("HTS_RETRY_DELAY", SAM_HTS_RETRY_DELAY);
+	retry_default ("HTS_RETRY_MAX_DELAY", SAM_HTS_RETRY_MAX_DELAY);
+}
+
+/*
+ * The retries of remote files, by htslib and sideRETRO
+ */
+void
+sam_log_retry (void)
+{
+	const char *names[] = {"HTS_RETRY_MAX", "HTS_RETRY_DELAY", "HTS_RETRY_MAX_DELAY"};
+	const char *values[3] = {0};
+	int i = 0;
+
+	for (i = 0; i < 3; i++)
+		{
+			values[i] = getenv (names[i]);
+			if (values[i] == NULL || *values[i] == '\0')
+				values[i] = "default";
+		}
+
+	log_debug ("Retries of remote files: htslib %s times (HTS_RETRY_MAX), "
+			"first wait %s ms (HTS_RETRY_DELAY), longest wait %s ms "
+			"(HTS_RETRY_MAX_DELAY) - then sideRETRO %ld times (SIDER_RETRY_MAX), "
+			"first wait %ld ms (SIDER_RETRY_DELAY)", values[0], values[1], values[2],
+			retry_env ("SIDER_RETRY_MAX", SAM_RETRY_MAX),
+			retry_env ("SIDER_RETRY_DELAY", SAM_RETRY_DELAY));
 }
 
 /*

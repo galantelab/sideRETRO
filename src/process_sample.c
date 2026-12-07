@@ -249,6 +249,7 @@ run (ProcessSample *ps)
 				"exons with long 3' UTRs. Prefer --alignment-frac", ps->exon_frac);
 
 	sam_warn_cram_reference_index (ps->cram_reference);
+	sam_log_retry ();
 
 	log_debug ("Create output dir '%s'", ps->output_dir);
 	mkdir_p (ps->output_dir);
@@ -1152,6 +1153,9 @@ parse_process_sample_command_opt (int argc, char **argv)
 	// --input-file
 	if (ps.input_file != NULL)
 		read_file_lines (ps.sam_files, ps.input_file);
+
+	// The retries of htslib: Before any remote file opened
+	sam_set_retry_defaults ();
 
 	// Validate and init logger
 	rc = process_sample_validate (&ps);

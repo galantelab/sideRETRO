@@ -1195,7 +1195,7 @@ START_TEST (test_sam_open_header_retry)
 		}
 
 	// The index busy 3 times, then served
-	write_status (root, "busy/final.bam.bai", "503 3");
+	write_status (root, "busy/final.bam.bai", "503 2");
 
 	// Always busy
 	write_status (root, "always/final.bam.bai", "503 -1");
@@ -1218,9 +1218,9 @@ START_TEST (test_sam_open_header_retry)
 	xfree (url); url = NULL;
 	write_status (root, "given/ponga.index", "503 1");
 
-	// The alignment file busy 4 times (all the retries),
+	// The alignment file busy 2 times (all the retries),
 	// always, or once
-	write_status (root, "data/final.bam", "503 4");
+	write_status (root, "data/final.bam", "503 2");
 	write_status (root, "data_always/final.bam", "502 -1");
 	write_status (root, "once/final.bam", "503 1");
 
@@ -1255,7 +1255,7 @@ START_TEST (test_sam_open_header_retry)
 
 	// The alignment file: Its format and header
 	ck_assert_int_eq (sam_check_format (URL ("data/final.bam")), 1);
-	write_status (root, "data/final.bam", "503 4");
+	write_status (root, "data/final.bam", "503 2");
 	in = sam_open_header (url, NULL, 0, &hdr);
 	ck_assert_ptr_nonnull (in);
 	ck_assert_int_eq (sam_hdr_nref (hdr), 1);
@@ -1612,6 +1612,33 @@ START_TEST (test_sam_read_error_dropped)
 }
 END_TEST
 
+/*
+ * The retries of htslib: Set if not set by the user - an
+ * empty one is not set
+ */
+START_TEST (test_sam_set_retry_defaults)
+{
+	unsetenv ("HTS_RETRY_MAX");
+	setenv ("HTS_RETRY_DELAY", "", 1);
+	setenv ("HTS_RETRY_MAX_DELAY", "5000", 1);
+
+	sam_set_retry_defaults ();
+
+	ck_assert_str_eq (getenv ("HTS_RETRY_MAX"), "10");
+	ck_assert_str_eq (getenv ("HTS_RETRY_DELAY"), "1000");
+	ck_assert_str_eq (getenv ("HTS_RETRY_MAX_DELAY"), "5000");
+
+	sam_log_retry ();
+
+	unsetenv ("HTS_RETRY_MAX");
+	unsetenv ("HTS_RETRY_DELAY");
+	unsetenv ("HTS_RETRY_MAX_DELAY");
+
+	// htslib defaults
+	sam_log_retry ();
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
@@ -1629,6 +1656,7 @@ make_sam_suite (void)
 	tc_core = tcase_create ("Core");
 
 	tcase_add_test (tc_core, test_sam_check_format);
+	tcase_add_test (tc_core, test_sam_set_retry_defaults);
 	tcase_add_test (tc_core, test_sam_header_md5);
 	tcase_add_test (tc_core, test_sam_strerror);
 	tcase_add_test (tc_core, test_sam_load_index);

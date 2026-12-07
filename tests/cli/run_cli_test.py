@@ -704,7 +704,7 @@ def cases(t, sim):
               expect=['merge-call summary', 'Read the whole remote file (much slower)'],
               absent=['A signed URL'])
         # Only the retries of sideRETRO, without waiting
-        retry_fast = {'HTS_RETRY_MAX': '0', 'SIDER_RETRY_DELAY': '10'}
+        retry_fast = {'HTS_RETRY_MAX': '0', 'SIDER_RETRY_DELAY': '100'}
 
         # An index that exists, but the server is always busy: At
         # the validation, not hours reading the whole file
@@ -720,7 +720,7 @@ def cases(t, sim):
               expect=["alignment file '%s' of the database '%s': Failed to read its "
                       "index: Device or resource busy" % (busy, P('busy.db')),
                       "Failed to read '%s.csi': Device or resource busy: Try again "
-                      "in 0.1s (4/4)" % busy])
+                      "in 0.2s (2/2)" % busy])
         # A remote reference: htslib cannot create its index there
         shutil.copy(P('ref.fa'), os.path.join(www, 'ref.fa'))
         ref_url = url.replace('remote.sam', 'ref.fa')

@@ -40,6 +40,8 @@ char * sam_header_md5 (bam_hdr_t *hdr);
 void sam_set_cram_reference (samFile *fp, const char *path,
 		const char *cram_reference);
 const char * sam_read_error (samFile *fp);
+void sam_set_retry_defaults (void);
+void sam_log_retry (void);
 char * sam_check_cram_reference (const char *path);
 void sam_warn_cram_reference_index (const char *cram_reference);
 
