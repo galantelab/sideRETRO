@@ -831,7 +831,7 @@ load_source_path (MergeCall *mc)
 
 static int
 check_alignment_files (const char *db_file, const char *cram_reference,
-		Hash *source_path, int *num_s3)
+		Hash *source_path, int *num_files, int *num_s3)
 {
 	sqlite3 *db = NULL;
 	sqlite3_stmt *stmt = NULL;
@@ -869,6 +869,7 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 			xfree (data);
 			data = path_data (path);
 			*num_s3 += sam_is_s3 (data);
+			(*num_files)++;
 
 			if (!is_url (data) && !exists (data))
 				{
@@ -1032,15 +1033,6 @@ merge_call_validate (MergeCall *mc)
 				}
 
 			if (!load_source_path (mc))
-				{
-					rc = EXIT_FAILURE; goto Exit;
-				}
-		}
-
-	for (i = 0; i < array_len (mc->db_files); i++)
-		{
-			if (!check_alignment_files (array_get (mc->db_files, i),
-						mc->cram_reference, mc->source_path, &mc->num_s3))
 				{
 					rc = EXIT_FAILURE; goto Exit;
 				}
@@ -1211,6 +1203,49 @@ merge_call_validate (MergeCall *mc)
 
 Exit:
 	xfree (reason);
+	return rc;
+}
+
+/*
+ * The alignment files of all databases - after the
+ * welcome: Remote ones take a few seconds each. With
+ * --in-place, the first database is the output file
+ */
+static int
+merge_call_check_alignment_files (MergeCall *mc)
+{
+	char buf[SUMMARY_NUM_LEN] = {};
+	time_t start = time (NULL);
+	int num_files = 0;
+	int num_dbs = 0;
+	int rc = EXIT_SUCCESS;
+	int i = 0;
+
+	num_dbs = array_len (mc->db_files) + (mc->output_file != NULL);
+
+	log_info ("Check the alignment files of the %d database%s: Their formats, "
+			"headers, indexes and CRAM references", num_dbs, num_dbs > 1 ? "s" : "");
+
+	if (mc->output_file != NULL
+			&& !check_alignment_files (mc->output_file, mc->cram_reference,
+				mc->source_path, &num_files, &mc->num_s3))
+		{
+			rc = EXIT_FAILURE; goto Exit;
+		}
+
+	for (i = 0; i < array_len (mc->db_files); i++)
+		{
+			if (!check_alignment_files (array_get (mc->db_files, i),
+						mc->cram_reference, mc->source_path, &num_files, &mc->num_s3))
+				{
+					rc = EXIT_FAILURE; goto Exit;
+				}
+		}
+
+	log_info ("Checked %d alignment file%s in %s", num_files,
+			num_files > 1 ? "s" : "", summary_elapsed (start, buf));
+
+Exit:
 	return rc;
 }
 
@@ -1550,9 +1585,14 @@ parse_merge_call_command_opt (int argc, char **argv)
 	// If no error
 	if (rc == EXIT_SUCCESS)
 		{
-			// RUN FOOLS
 			merge_call_print (&mc);
-			run (&mc);
+
+			// The alignment files: After the welcome
+			rc = merge_call_check_alignment_files (&mc);
+
+			// RUN FOOLS
+			if (rc == EXIT_SUCCESS)
+				run (&mc);
 		}
 
 Exit:

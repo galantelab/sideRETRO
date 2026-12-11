@@ -402,8 +402,10 @@ def cases(t, sim):
     t.run('mc: not a sideRETRO database', mc + ref + [P('genes.gtf')], rc=FAIL,
           expect=["SQLite3 database '%s': Not a sideRETRO database" % P('genes.gtf')])
     t.run('mc: alignment file not found', mc + ref + [P('ps/sim.db'), P('ps5/out.db')],
-          rc=FAIL, expect=["alignment file '%s' of the database '%s': No such file"
-                           % (P('sim_gone.sam'), P('ps5/out.db'))])
+          rc=FAIL, expect=['Merge Call step', 'Check the alignment files of the 2 databases',
+                           "alignment file '%s' of the database '%s': No such file"
+                           % (P('sim_gone.sam'), P('ps5/out.db'))],
+          absent=['Checked'])
     t.run('mc: alignment URL of an unknown scheme',
           mc + ref + [db_with_source(P('ps/sim.db'), P('scheme.db'), 'ponga://x/sim.sam')],
           rc=FAIL, expect=["alignment file 'ponga://x/sim.sam' of the database '%s': "
@@ -537,7 +539,8 @@ def cases(t, sim):
           expect=['merge-call summary', "--cram-reference='%s'" % P('ref.fa')])
     t.run('mc: run with BED blacklist, two databases',
           mc + ['-o', P('mc2'), '-B', P('black.bed')] + db + [P('ps2/out.db')],
-          expect=['Databases                2'])
+          expect=['Databases                2', 'Check the alignment files of the 2 databases',
+                  'Checked 2 alignment files in'])
     # The samples by name, not by path nor by database.
     # Two 'ponga1', from other directories, are told apart
     # by them: 'b/ponga1' and 'c/ponga1'
@@ -567,7 +570,14 @@ def cases(t, sim):
     shutil.copy(P('ps/sim.db'), P('inplace2.db'))
     t.run('mc: run in place, two databases',
           mc + ['-I', P('inplace2.db'), P('ps2/out.db')] + ref,
-          expect=['Databases                2'])
+          expect=['Databases                2', 'Check the alignment files of the 2 databases',
+                  'Checked 2 alignment files in'])
+    # The output database of --in-place: Its alignment files checked too
+    t.run('mc: run in place, alignment file of the output not found',
+          mc + ['-I', db_with_source(P('ps/sim.db'), P('inplace_gone.db'), P('sim_gone.sam')),
+                P('ps2/out.db')] + ref,
+          rc=FAIL, expect=["alignment file '%s' of the database '%s': No such file"
+                           % (P('sim_gone.sam'), P('inplace_gone.db'))])
     t.run('mc: the same sample twice', mc + ['-o', P('mc5')] + db
           + [P('ps3/out.db')], rc=-6,
           expect=['is in both', 'Merge each sample only once'])
