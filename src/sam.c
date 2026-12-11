@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <time.h>
 #include <assert.h>
@@ -128,6 +129,38 @@ sam_log_retry (void)
 			"first wait %ld ms (SIDER_RETRY_DELAY)", values[0], values[1], values[2],
 			retry_env ("SIDER_RETRY_MAX", SAM_RETRY_MAX),
 			retry_env ("SIDER_RETRY_DELAY", SAM_RETRY_DELAY));
+}
+
+/*
+ * A file read by the S3 plugin of htslib: s3://,
+ * s3+http:// or s3+https://
+ */
+int
+sam_is_s3 (const char *path)
+{
+	if (!is_url (path))
+		return 0;
+
+	return strncasecmp (path, "s3://", 5) == 0
+		|| strncasecmp (path, "s3+", 3) == 0;
+}
+
+/*
+ * The S3 plugin of htslib reads the file in parts,
+ * without the retries and the timeout of a stalled
+ * transfer (HTS_RETRY_*, HTS_LOW_SPEED_*) - which the
+ * https:// of a public bucket has
+ */
+void
+sam_warn_s3 (int n)
+{
+	if (n <= 0)
+		return;
+
+	log_warn ("%d alignment file%s read by s3://: htslib does not try s3:// "
+			"again after a dropped connection, nor stops a stalled transfer - "
+			"the run may fail or hang. For a public bucket, prefer "
+			"https://BUCKET.s3.amazonaws.com/KEY", n, n > 1 ? "s" : "");
 }
 
 /*

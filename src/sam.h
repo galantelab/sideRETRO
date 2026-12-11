@@ -42,6 +42,8 @@ void sam_set_cram_reference (samFile *fp, const char *path,
 const char * sam_read_error (samFile *fp);
 void sam_set_retry_defaults (void);
 void sam_log_retry (void);
+int sam_is_s3 (const char *path);
+void sam_warn_s3 (int n);
 char * sam_check_cram_reference (const char *path);
 void sam_warn_cram_reference_index (const char *cram_reference);
 

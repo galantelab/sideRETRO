@@ -223,6 +223,7 @@ run (ProcessSample *ps)
 	int pool_threads = 0;
 	int hts_threads = 0;
 	char *db_file = NULL;
+	int num_s3 = 0;
 	int i = 0;
 
 	time_t start = time (NULL);
@@ -250,6 +251,11 @@ run (ProcessSample *ps)
 
 	sam_warn_cram_reference_index (ps->cram_reference);
 	sam_log_retry ();
+
+	for (i = 0; i < num_files; i++)
+		num_s3 += sam_is_s3 (array_get (ps->sam_files, i));
+
+	sam_warn_s3 (num_s3);
 
 	log_debug ("Create output dir '%s'", ps->output_dir);
 	mkdir_p (ps->output_dir);

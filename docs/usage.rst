@@ -814,7 +814,7 @@ For example, the 1000 Genomes CRAM files at Amazon S3:
 .. code-block:: sh
 
    sider ps -a annot.gff3.gz -R GRCh38_full_analysis_set_plus_decoy_hla.fa \
-     s3://1000genomes/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
+     https://1000genomes.s3.amazonaws.com/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
 
 ``process-sample`` reads the whole file. ``merge-call`` reads only the
 regions of the retrocopies through the **index** of each file (``.crai``,
@@ -844,14 +844,23 @@ the values in use::
 If a remote file still fails in the middle of the reading, the run stops
 with the reason - as ``Input/output error`` - and may be run again.
 
+``s3://`` URLs are the exception: **htslib** reads them in parts of 1MB,
+without trying again after a dropped connection, nor stopping a stalled
+transfer - ``HTS_RETRY_*`` does not apply. With many samples, a run may then
+fail, or hang for hours. So **sideRETRO** warns about them, and a public
+bucket is better read by ``https://``, as
+``https://BUCKET.s3.amazonaws.com/KEY`` for ``s3://BUCKET/KEY``. ``gs://``
+URLs are read by ``https://`` already, with the retries.
+
 A remote file without index is read whole by ``merge-call``, with a warning.
 But an index that exists and still fails to be read is an error, checked
 before the work starts: Reading the whole remote file would take hours.
 
-Public buckets need no credentials. For private ones, **htslib** takes the
-AWS credentials from the environment variables ``AWS_ACCESS_KEY_ID``,
-``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``, or from
-:file:`~/.aws/credentials`.
+Public buckets need no credentials. For private ones, read by ``s3://``,
+**htslib** takes the AWS credentials from the environment variables
+``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``,
+or from :file:`~/.aws/credentials`. Signed URLs - below - read a private
+bucket by ``https://``, with the retries.
 
 .. _source_path:
 
@@ -865,8 +874,8 @@ Moved alignment files
   starting with ``#`` are comments::
 
     # sample        new path
-    NA12878.final.cram  s3://1000genomes/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
-    /scratch/tmp/HG00096.final.cram  s3://1000genomes/1000G_2504_high_coverage/data/ERR3240114/HG00096.final.cram
+    NA12878.final.cram  https://1000genomes.s3.amazonaws.com/1000G_2504_high_coverage/data/ERR3239334/NA12878.final.cram
+    /scratch/tmp/HG00096.final.cram  https://1000genomes.s3.amazonaws.com/1000G_2504_high_coverage/data/ERR3240114/HG00096.final.cram
 
   A file name shared by two samples needs the full path. Each new file must
   have the references (``@SQ``) and read groups (``@RG``) of the one read by
@@ -888,7 +897,7 @@ Certificates
   variable ``CURL_CA_BUNDLE``. A minimal container image needs the package
   ``ca-certificates``: Without it, the error is::
 
-    sider: alignment file 's3://...': Input/output error
+    sider: alignment file 'https://...': Input/output error
 
 .. _pract_wf:
 

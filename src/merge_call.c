@@ -115,6 +115,7 @@ struct _MergeCall
 	const char  *cram_reference;
 	const char  *source_path_file;
 	Hash        *source_path;
+	int          num_s3;
 };
 
 typedef struct _MergeCall MergeCall;
@@ -323,6 +324,7 @@ run (MergeCall *mc)
 	time_t start = time (NULL);
 
 	sam_log_retry ();
+	sam_warn_s3 (mc->num_s3);
 
 	// Merge all databases
 	if (mc->output_file != NULL)
@@ -829,7 +831,7 @@ load_source_path (MergeCall *mc)
 
 static int
 check_alignment_files (const char *db_file, const char *cram_reference,
-		Hash *source_path)
+		Hash *source_path, int *num_s3)
 {
 	sqlite3 *db = NULL;
 	sqlite3_stmt *stmt = NULL;
@@ -866,6 +868,7 @@ check_alignment_files (const char *db_file, const char *cram_reference,
 			// Without the index, as 'data##idx##index'
 			xfree (data);
 			data = path_data (path);
+			*num_s3 += sam_is_s3 (data);
 
 			if (!is_url (data) && !exists (data))
 				{
@@ -1037,7 +1040,7 @@ merge_call_validate (MergeCall *mc)
 	for (i = 0; i < array_len (mc->db_files); i++)
 		{
 			if (!check_alignment_files (array_get (mc->db_files, i),
-						mc->cram_reference, mc->source_path))
+						mc->cram_reference, mc->source_path, &mc->num_s3))
 				{
 					rc = EXIT_FAILURE; goto Exit;
 				}

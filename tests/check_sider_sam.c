@@ -1639,6 +1639,24 @@ START_TEST (test_sam_set_retry_defaults)
 }
 END_TEST
 
+START_TEST (test_sam_is_s3)
+{
+	ck_assert_int_eq (sam_is_s3 ("s3://ponga/ponga.cram"), 1);
+	ck_assert_int_eq (sam_is_s3 ("S3://ponga/ponga.cram"), 1);
+	ck_assert_int_eq (sam_is_s3 ("s3+https://ponga/ponga.cram"), 1);
+	ck_assert_int_eq (sam_is_s3 ("s3://ponga/ponga.cram##idx##s3://ponga/ponga.crai"), 1);
+	ck_assert_int_eq (sam_is_s3 ("https://ponga.s3.amazonaws.com/ponga.cram"), 0);
+	ck_assert_int_eq (sam_is_s3 ("gs://ponga/ponga.cram"), 0);
+	ck_assert_int_eq (sam_is_s3 ("s3/ponga.cram"), 0);
+	ck_assert_int_eq (sam_is_s3 ("s3+ponga.cram"), 0);
+	ck_assert_int_eq (sam_is_s3 (NULL), 0);
+
+	sam_warn_s3 (0);
+	sam_warn_s3 (1);
+	sam_warn_s3 (2);
+}
+END_TEST
+
 Suite *
 make_sam_suite (void)
 {
@@ -1657,6 +1675,7 @@ make_sam_suite (void)
 
 	tcase_add_test (tc_core, test_sam_check_format);
 	tcase_add_test (tc_core, test_sam_set_retry_defaults);
+	tcase_add_test (tc_core, test_sam_is_s3);
 	tcase_add_test (tc_core, test_sam_header_md5);
 	tcase_add_test (tc_core, test_sam_strerror);
 	tcase_add_test (tc_core, test_sam_load_index);
